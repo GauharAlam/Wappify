@@ -1,21 +1,12 @@
 import { sendTwilioTextMessage } from "./twilioWhatsapp.service";
 import { prisma } from "../lib/prisma";
 
-// ─────────────────────────────────────────────
-// Types
-// ─────────────────────────────────────────────
-
 export interface CatalogProduct {
   name: string;
   price: number;
   description: string | null;
   stock: number;
 }
-
-// ─────────────────────────────────────────────
-// Core: Send text message
-// Uses the centralised Twilio WhatsApp sender.
-// ─────────────────────────────────────────────
 
 export const sendTextMessage = async (
   orgId: string,
@@ -26,40 +17,30 @@ export const sendTextMessage = async (
     throw new Error("orgId is required to send messages");
   }
 
-  console.log(`[WA SERVICE] Sending text message to: ${to}`);
-
   try {
     await sendTwilioTextMessage(to, message);
 
-    console.log(`[WA SERVICE] Message sent successfully to ${to}`);
-
-    // Track usage in the database asynchronously
-    prisma.organization.update({
-      where: { id: orgId },
-      data: { messagesSent: { increment: 1 } },
-    }).catch((err: any) => {
-      console.error("[WA METRICS] Failed to track message count:", err?.message || err);
-    });
-
-  } catch (error: any) {
-    console.error(
-      "[WA SERVICE] Failed to send message:",
-      error?.message || error
-    );
-    throw new Error(`WhatsApp send failed: ${error?.message || "Unknown error"}`);
+    prisma.organization
+      .update({
+        where: { id: orgId },
+        data: { messagesSent: { increment: 1 } },
+      })
+      .catch((err: unknown) => {
+        console.error("[WA METRICS] Failed to track message count:", err);
+      });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Unknown error";
+    console.error("[WA SERVICE] Failed to send message:", msg);
+    throw new Error(`WhatsApp send failed: ${msg}`);
   }
 };
-
-// ─────────────────────────────────────────────
-// Greeting — dynamic merchant name
-// ─────────────────────────────────────────────
 
 export const sendGreetingMessage = async (
   orgId: string,
   to: string,
   customerName?: string,
   merchantName: string = "Our Store",
-): Promise<void> => {
+): Promise<string> => {
   const name = customerName ? ` ${customerName}` : "";
 
   const message =
@@ -71,25 +52,19 @@ export const sendGreetingMessage = async (
     `Ya seedha apna sawaal type karein, main Hinglish mein jawab dunga! 😊`;
 
   await sendTextMessage(orgId, to, message);
+  return message;
 };
-
-// ─────────────────────────────────────────────
-// Catalog — dynamic merchant name + DB products
-// ─────────────────────────────────────────────
 
 export const sendCatalogMessage = async (
   orgId: string,
   to: string,
   products: CatalogProduct[],
   merchantName: string = "Our Store",
-): Promise<void> => {
+): Promise<string> => {
   if (products.length === 0) {
-    await sendTextMessage(
-      orgId,
-      to,
-      "Abhi koi product available nahi hai. Thodi der baad try karein! 🙏",
-    );
-    return;
+    const emptyMsg = "Abhi koi product available nahi hai. Thodi der baad try karein! 🙏";
+    await sendTextMessage(orgId, to, emptyMsg);
+    return emptyMsg;
   }
 
   const productLines = products
@@ -111,13 +86,10 @@ export const sendCatalogMessage = async (
     `➡️ Koi sawaal ho toh seedha poochein!`;
 
   await sendTextMessage(orgId, to, message);
+  return message;
 };
 
-// ─────────────────────────────────────────────
-// Order init message
-// ─────────────────────────────────────────────
-
-export const sendOrderInitMessage = async (orgId: string, to: string): Promise<void> => {
+export const sendOrderInitMessage = async (orgId: string, to: string): Promise<string> => {
   const message =
     `🛒 *Order karna chahte hain? Bilkul sahi choice!*\n\n` +
     `Filhaal aap humse directly order kar sakte hain:\n\n` +
@@ -127,13 +99,10 @@ export const sendOrderInitMessage = async (orgId: string, to: string): Promise<v
     `Koi help chahiye? Seedha poochein 😊`;
 
   await sendTextMessage(orgId, to, message);
+  return message;
 };
 
-// ─────────────────────────────────────────────
-// Fallback message
-// ─────────────────────────────────────────────
-
-export const sendFallbackMessage = async (orgId: string, to: string): Promise<void> => {
+export const sendFallbackMessage = async (orgId: string, to: string): Promise<string> => {
   const message =
     `Oops! Mujhe samajh nahi aaya 😅\n\n` +
     `Aap neeche se ek option choose kar sakte hain:\n\n` +
@@ -143,17 +112,14 @@ export const sendFallbackMessage = async (orgId: string, to: string): Promise<vo
     `Ya apna sawaal dobara clearly type karein, main zaroor help karunga!`;
 
   await sendTextMessage(orgId, to, message);
+  return message;
 };
-
-// ─────────────────────────────────────────────
-// Media acknowledgement — for image/video/audio
-// ─────────────────────────────────────────────
 
 export const sendMediaAcknowledgement = async (
   orgId: string,
   to: string,
   mediaType: string,
-): Promise<void> => {
+): Promise<string> => {
   const typeLabels: Record<string, string> = {
     image: "photo 📸",
     video: "video 🎬",
@@ -171,4 +137,5 @@ export const sendMediaAcknowledgement = async (
     `🛍️ *1* type karein catalog dekhne ke liye`;
 
   await sendTextMessage(orgId, to, message);
+  return message;
 };

@@ -67,7 +67,7 @@ export default async function AdminDashboardPage() {
     (o) => o.subscription?.status === "ACTIVE"
   ).length;
   const totalMessages = organizations.reduce(
-    (acc, o) => acc + ((o as any).messagesSent || 0),
+    (acc, o) => acc + ((o as { messagesSent?: number }).messagesSent ?? 0),
     0
   );
   const totalTokens = organizations.reduce(
@@ -200,7 +200,7 @@ export default async function AdminDashboardPage() {
                         {org.products.length} products • {org.members.length} members
                       </span>
                       <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                        <span className="flex items-center gap-1"><MessageSquare className="w-3 h-3" /> {(org as any).messagesSent || 0}</span>
+                        <span className="flex items-center gap-1"><MessageSquare className="w-3 h-3" /> {(org as { messagesSent?: number }).messagesSent ?? 0}</span>
                         <span className="flex items-center gap-1"><Sparkles className="w-3 h-3" /> {org.geminiTokensUsed}</span>
                         <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> Joined {new Date(org.createdAt).toLocaleDateString()}</span>
                       </div>

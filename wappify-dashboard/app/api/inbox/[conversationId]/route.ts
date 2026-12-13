@@ -1,32 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { getAuthContext } from "@/lib/auth-utils";
+import { requireApiContext } from "@/lib/auth-utils";
+import { REVENUE_STATUSES } from "@/modules/commerce/constants";
 
 export const dynamic = "force-dynamic";
 
-// ─────────────────────────────────────────────
-// GET /api/inbox/[conversationId] — Fetch messages
-// ─────────────────────────────────────────────
+const patchConversationSchema = z.object({
+  status: z.enum(["OPEN", "ASSIGNED", "RESOLVED", "CLOSED"]).optional(),
+  assignedToId: z.string().nullable().optional(),
+  isEscalated: z.boolean().optional(),
+});
 
 export async function GET(
-  req: NextRequest,
-  { params }: { params: Promise<{ conversationId: string }> }
+  _req: NextRequest,
+  { params }: { params: Promise<{ conversationId: string }> },
 ) {
-  const context = await getAuthContext();
-  if (!context?.org) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireApiContext({ requireOrg: true });
+  if (!auth.ok) return auth.response;
 
   const { conversationId } = await params;
 
   try {
-    // Verify conversation belongs to this org
     const conversation = await prisma.conversation.findFirst({
-      where: { id: conversationId, orgId: context.org.id },
+      where: { id: conversationId, orgId: auth.org.id },
       include: {
         contact: true,
         assignedTo: {
-          select: { id: true, email: true, role: true, user: { select: { name: true, image: true } } },
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            user: { select: { name: true, image: true } },
+          },
         },
         tags: { include: { tag: true } },
       },
@@ -35,22 +42,69 @@ export async function GET(
     if (!conversation) {
       return NextResponse.json(
         { success: false, message: "Conversation not found." },
-        { status: 404 }
+        { status: 404 },
       );
     }
 
-    // Fetch messages
-    const messages = await prisma.message.findMany({
-      where: { conversationId },
-      include: {
-        senderMember: {
-          select: { id: true, email: true, role: true, user: { select: { name: true, image: true } } },
-        },
-      },
-      orderBy: { createdAt: "asc" },
-    });
+    const [messages, customerOrders, revenueAggregate, orgTags, products, teamMembers] =
+      await Promise.all([
+        prisma.message.findMany({
+          where: { conversationId, orgId: auth.org.id },
+          include: {
+            senderMember: {
+              select: {
+                id: true,
+                email: true,
+                role: true,
+                user: { select: { name: true, image: true } },
+              },
+            },
+          },
+          orderBy: { createdAt: "asc" },
+        }),
+        prisma.order.findMany({
+          where: { orgId: auth.org.id, contactId: conversation.contactId },
+          include: {
+            items: {
+              include: {
+                product: { select: { id: true, name: true } },
+              },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 10,
+        }),
+        prisma.order.aggregate({
+          where: {
+            orgId: auth.org.id,
+            contactId: conversation.contactId,
+            status: { in: [...REVENUE_STATUSES] },
+          },
+          _sum: { totalAmount: true },
+          _count: { _all: true },
+        }),
+        prisma.tag.findMany({
+          where: { orgId: auth.org.id },
+          orderBy: { name: "asc" },
+        }),
+        prisma.product.findMany({
+          where: { orgId: auth.org.id, isActive: true },
+          select: { id: true, name: true, price: true, stock: true, imageUrl: true },
+          orderBy: { createdAt: "desc" },
+          take: 50,
+        }),
+        prisma.orgMember.findMany({
+          where: { orgId: auth.org.id, isActive: true },
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            user: { select: { name: true, image: true } },
+          },
+          orderBy: { createdAt: "asc" },
+        }),
+      ]);
 
-    // Mark as read (reset unread count)
     if (conversation.unreadCount > 0) {
       await prisma.conversation.update({
         where: { id: conversationId },
@@ -63,73 +117,97 @@ export async function GET(
       data: {
         conversation,
         messages,
+        customerStats: {
+          ltv: Number(revenueAggregate._sum.totalAmount || 0),
+          paidOrderCount: revenueAggregate._count._all,
+        },
+        orders: customerOrders.map((o) => ({
+          id: o.id,
+          status: o.status,
+          totalAmount: Number(o.totalAmount),
+          razorpayOrderId: o.razorpayOrderId,
+          createdAt: o.createdAt,
+          items: o.items.map((item) => ({
+            id: item.id,
+            quantity: item.quantity,
+            priceAtTime: Number(item.priceAtTime),
+            productName: item.product.name,
+          })),
+        })),
+        orgTags,
+        availableProducts: products.map((p) => ({
+          ...p,
+          price: Number(p.price),
+        })),
+        teamMembers,
       },
     });
   } catch (error) {
     console.error("[API /inbox/[id] GET] Error:", error);
     return NextResponse.json(
       { success: false, message: "Failed to fetch conversation." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
 
-// ─────────────────────────────────────────────
-// PATCH /api/inbox/[conversationId] — Update conversation
-// (assign, change status, etc.)
-// ─────────────────────────────────────────────
-
 export async function PATCH(
   req: NextRequest,
-  { params }: { params: Promise<{ conversationId: string }> }
+  { params }: { params: Promise<{ conversationId: string }> },
 ) {
-  const context = await getAuthContext();
-  if (!context?.org || !context.membership) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN", "AGENT"] });
+  if (!auth.ok) return auth.response;
 
   const { conversationId } = await params;
 
   try {
-    const body = await req.json();
-    const { status, assignedToId, isEscalated } = body;
+    const raw = await req.json().catch(() => null);
+    const parsed = patchConversationSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, message: parsed.error.issues[0]?.message || "Invalid update payload." },
+        { status: 400 },
+      );
+    }
 
-    // Verify conversation belongs to this org
+    const { status, assignedToId, isEscalated } = parsed.data;
+
     const conversation = await prisma.conversation.findFirst({
-      where: { id: conversationId, orgId: context.org.id },
+      where: { id: conversationId, orgId: auth.org.id },
     });
 
     if (!conversation) {
       return NextResponse.json(
         { success: false, message: "Conversation not found." },
-        { status: 404 }
+        { status: 404 },
       );
     }
 
-    const updateData: any = {};
+    const updateData: Prisma.ConversationUncheckedUpdateInput = {};
 
-    if (status && ["OPEN", "ASSIGNED", "RESOLVED", "CLOSED"].includes(status)) {
+    if (status !== undefined) {
       updateData.status = status;
     }
 
-    if (typeof isEscalated === "boolean") {
+    if (isEscalated !== undefined) {
       updateData.isEscalated = isEscalated;
     }
 
     if (assignedToId !== undefined) {
-      if (assignedToId === null) {
+      if (assignedToId === null || assignedToId === "") {
         updateData.assignedToId = null;
-        updateData.status = "OPEN";
+        if (!updateData.status && conversation.status === "ASSIGNED") {
+          updateData.status = "OPEN";
+        }
       } else {
-        // Verify the assignee is a member of this org
         const assignee = await prisma.orgMember.findFirst({
-          where: { id: assignedToId, orgId: context.org.id, isActive: true },
+          where: { id: assignedToId, orgId: auth.org.id, isActive: true },
         });
 
         if (!assignee) {
           return NextResponse.json(
             { success: false, message: "Assignee not found in this organization." },
-            { status: 400 }
+            { status: 400 },
           );
         }
 
@@ -143,7 +221,7 @@ export async function PATCH(
     if (Object.keys(updateData).length === 0) {
       return NextResponse.json(
         { success: false, message: "No valid fields to update." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -153,20 +231,25 @@ export async function PATCH(
       include: {
         contact: true,
         assignedTo: {
-          select: { id: true, email: true, role: true, user: { select: { name: true } } },
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            user: { select: { name: true, image: true } },
+          },
         },
+        tags: { include: { tag: true } },
       },
     });
 
-    // Audit log
     await prisma.auditLog.create({
       data: {
-        orgId: context.org.id,
-        userId: context.appUser.id,
+        orgId: auth.org.id,
+        userId: auth.appUser.id,
         action: "UPDATE_CONVERSATION",
         entity: "Conversation",
         entityId: conversationId,
-        metadata: updateData,
+        metadata: updateData as Prisma.InputJsonValue,
       },
     });
 
@@ -175,7 +258,7 @@ export async function PATCH(
     console.error("[API /inbox/[id] PATCH] Error:", error);
     return NextResponse.json(
       { success: false, message: "Failed to update conversation." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

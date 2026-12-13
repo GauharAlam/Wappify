@@ -85,12 +85,9 @@ interface RuleFormState {
   trigger: TriggerType;
   keywords: string;
   matchMode: MatchMode;
-  caseSensitive: boolean;
+  action: AutoAction;
   responseText: string;
   tagId: string;
-  assignToAgent: boolean;
-  escalate: boolean;
-  aiResponse: boolean;
   isActive: boolean;
 }
 
@@ -121,11 +118,34 @@ const triggerOptions: Array<{
     description: "Use as a fallback for unmatched conversations.",
   },
   {
+    value: "OUTSIDE_HOURS",
+    label: "Outside business hours",
+    description: "Reply automatically when your store is closed.",
+  },
+  {
+    value: "MEDIA_RECEIVED",
+    label: "Media received",
+    description: "Respond when a customer sends an image, video, or audio.",
+  },
+  {
     value: "TIME_BASED",
     label: "Time-based",
-    description: "Schedule rules for a date or business-hour window.",
+    description: "Schedule rules for a specific calendar date window.",
     disabled: true,
   },
+];
+
+const actionOptions: Array<{
+  value: AutoAction;
+  label: string;
+  description: string;
+}> = [
+  { value: "SEND_TEXT", label: "Send reply", description: "Send a custom text reply" },
+  { value: "SEND_CATALOG", label: "Send catalog", description: "Share active store products" },
+  { value: "SEND_GREETING", label: "Send greeting", description: "Welcome message & menu" },
+  { value: "FORWARD_TO_AI", label: "AI response", description: "Let Gemini AI draft reply" },
+  { value: "ESCALATE_TO_HUMAN", label: "Escalate", description: "Hand over to human agent" },
+  { value: "SET_TAG", label: "Add tag only", description: "Tag conversation silently" },
 ];
 
 const defaultForm: RuleFormState = {
@@ -133,12 +153,9 @@ const defaultForm: RuleFormState = {
   trigger: "KEYWORD",
   keywords: "price, pricing",
   matchMode: "CONTAINS",
-  caseSensitive: false,
+  action: "SEND_TEXT",
   responseText: "Thanks for reaching out. Here are the details you asked for.",
   tagId: "",
-  assignToAgent: false,
-  escalate: false,
-  aiResponse: false,
   isActive: true,
 };
 
@@ -164,6 +181,7 @@ export default function AutomationRuleList({
   const [editingRule, setEditingRule] = useState<Rule | null>(null);
   const [form, setForm] = useState<RuleFormState>(defaultForm);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [testPanelOpen, setTestPanelOpen] = useState(false);
   const [testMessage, setTestMessage] = useState("Hi, can you share the price?");
   const [isFirstMessage, setIsFirstMessage] = useState(true);
@@ -234,23 +252,22 @@ export default function AutomationRuleList({
 
   const openAddModal = () => {
     setEditingRule(null);
+    setSaveError(null);
     setForm(defaultForm);
     setModalOpen(true);
   };
 
   const openEditModal = (rule: Rule) => {
     setEditingRule(rule);
+    setSaveError(null);
     setForm({
       name: rule.name,
       trigger: rule.trigger,
       keywords: rule.keywords.join(", "),
       matchMode: rule.matchMode,
-      caseSensitive: false,
+      action: rule.action,
       responseText: rule.responseText ?? "",
       tagId: rule.tagId ?? "",
-      assignToAgent: false,
-      escalate: rule.action === "ESCALATE_TO_HUMAN",
-      aiResponse: rule.action === "FORWARD_TO_AI",
       isActive: rule.isActive,
     });
     setModalOpen(true);
@@ -327,12 +344,9 @@ export default function AutomationRuleList({
         trigger: rule.trigger,
         keywords: rule.keywords.join(", "),
         matchMode: rule.matchMode,
-        caseSensitive: false,
+        action: rule.action,
         responseText: rule.responseText ?? "",
         tagId: rule.tagId ?? "",
-        assignToAgent: false,
-        escalate: rule.action === "ESCALATE_TO_HUMAN",
-        aiResponse: rule.action === "FORWARD_TO_AI",
         isActive: false,
       },
       rules.length
@@ -374,6 +388,7 @@ export default function AutomationRuleList({
 
   const saveRule = async () => {
     setSaving(true);
+    setSaveError(null);
     const payload = buildPayload(form, editingRule?.priority ?? rules.length);
 
     try {
@@ -385,10 +400,10 @@ export default function AutomationRuleList({
           body: JSON.stringify(payload),
         }
       );
-      const result = (await response.json()) as { success: boolean; data?: Rule };
+      const result = (await response.json()) as { success: boolean; data?: Rule; error?: string };
 
       if (!response.ok || !result.success || !result.data) {
-        throw new Error("Could not save rule");
+        throw new Error(result.error || "Could not save rule");
       }
 
       setRules((current) =>
@@ -400,6 +415,7 @@ export default function AutomationRuleList({
       setModalOpen(false);
     } catch (error) {
       console.error(error);
+      setSaveError(error instanceof Error ? error.message : "Could not save rule.");
     } finally {
       setSaving(false);
     }
@@ -584,6 +600,7 @@ export default function AutomationRuleList({
         setForm={setForm}
         editing={Boolean(editingRule)}
         saving={saving}
+        saveError={saveError}
         availableTags={availableTags}
         onSave={() => void saveRule()}
       />
@@ -713,9 +730,9 @@ function RuleCard({
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5">
           <Clock3 className="h-3.5 w-3.5" />
-          Last triggered: {formatRelativeTime(rule.lastTriggeredAt)}
+          Updated: {formatRelativeTime(rule.updatedAt ?? rule.createdAt)}
         </span>
-        <span>Triggered {getTodayCount(rule)} times today</span>
+        <span>Match: {rule.matchMode.toLowerCase().replace("_", " ")}</span>
       </div>
 
       {expanded && (
@@ -748,6 +765,7 @@ function RuleModal({
   setForm,
   editing,
   saving,
+  saveError,
   availableTags,
   onSave,
 }: {
@@ -757,11 +775,12 @@ function RuleModal({
   setForm: (form: RuleFormState) => void;
   editing: boolean;
   saving: boolean;
+  saveError: string | null;
   availableTags: Tag[];
   onSave: () => void;
 }) {
   const previewMessage =
-    form.responseText.trim() || "Your automated reply will appear here.";
+    form.responseText.trim() || getActionPreview(form.action);
 
   const updateForm = <K extends keyof RuleFormState>(
     key: K,
@@ -850,40 +869,39 @@ function RuleModal({
                 </select>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => updateForm("caseSensitive", !form.caseSensitive)}
-              className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"
-            >
-              <span
-                className={cn(
-                  "flex h-5 w-9 items-center rounded-full p-0.5 transition",
-                  form.caseSensitive ? "bg-primary" : "bg-muted-foreground/30"
-                )}
-              >
-                <span
-                  className={cn(
-                    "h-4 w-4 rounded-full bg-white shadow-sm transition",
-                    form.caseSensitive && "translate-x-4"
-                  )}
-                />
-              </span>
-              Case sensitive matching
-            </button>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Keyword matching is always case-insensitive.
+            </p>
           </StepBlock>
 
           <StepBlock step="3" title="Actions">
             <div className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="rule-message">Send message</Label>
-                <Textarea
-                  id="rule-message"
-                  value={form.responseText}
-                  onChange={(event) => updateForm("responseText", event.target.value)}
-                  className="min-h-[110px]"
-                  placeholder="Write the reply customers should receive"
-                />
+              <div className="grid gap-2 sm:grid-cols-3">
+                {actionOptions.map((option) => (
+                  <ToggleTile
+                    key={option.value}
+                    label={option.label}
+                    description={option.description}
+                    active={form.action === option.value}
+                    onClick={() => updateForm("action", option.value)}
+                  />
+                ))}
               </div>
+
+              {["SEND_TEXT", "ESCALATE_TO_HUMAN", "SET_TAG"].includes(form.action) && (
+                <div className="space-y-2">
+                  <Label htmlFor="rule-message">
+                    {form.action === "SEND_TEXT" ? "Send message" : "Optional reply message"}
+                  </Label>
+                  <Textarea
+                    id="rule-message"
+                    value={form.responseText}
+                    onChange={(event) => updateForm("responseText", event.target.value)}
+                    className="min-h-[110px]"
+                    placeholder="Write the reply customers should receive"
+                  />
+                </div>
+              )}
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
@@ -911,27 +929,6 @@ function RuleModal({
                   />
                 </div>
               </div>
-
-              <div className="grid gap-2 sm:grid-cols-3">
-                <ToggleTile
-                  label="Assign to agent"
-                  description="Mark for the team queue"
-                  active={form.assignToAgent}
-                  onClick={() => updateForm("assignToAgent", !form.assignToAgent)}
-                />
-                <ToggleTile
-                  label="Escalate"
-                  description="Needs human attention"
-                  active={form.escalate}
-                  onClick={() => updateForm("escalate", !form.escalate)}
-                />
-                <ToggleTile
-                  label="AI response"
-                  description="Let AI draft the answer"
-                  active={form.aiResponse}
-                  onClick={() => updateForm("aiResponse", !form.aiResponse)}
-                />
-              </div>
             </div>
           </StepBlock>
 
@@ -946,7 +943,7 @@ function RuleModal({
               <div className="mt-3 flex flex-wrap gap-2">
                 <Pill className="bg-green-50 text-green-700">
                   <Send className="h-3 w-3" />
-                  Send reply
+                  {getActionLabel(form.action)}
                 </Pill>
                 {form.tagId && (
                   <Pill className="bg-blue-50 text-blue-700">
@@ -954,13 +951,7 @@ function RuleModal({
                     Add tag
                   </Pill>
                 )}
-                {form.assignToAgent && (
-                  <Pill className="bg-purple-50 text-purple-700">
-                    <UserCheck className="h-3 w-3" />
-                    Assign
-                  </Pill>
-                )}
-                {form.aiResponse && (
+                {form.action === "FORWARD_TO_AI" && (
                   <Pill className="bg-gradient-to-r from-fuchsia-100 to-cyan-100 text-slate-800">
                     <Sparkles className="h-3 w-3" />
                     AI
@@ -969,6 +960,9 @@ function RuleModal({
               </div>
             </div>
           </StepBlock>
+          {saveError && (
+            <p className="text-sm font-medium text-destructive">{saveError}</p>
+          )}
         </div>
 
         <DialogFooter>
@@ -1368,17 +1362,12 @@ function buildPayload(form: RuleFormState, priority: number) {
     .map((keyword) => keyword.trim())
     .filter(Boolean);
 
-  let action: AutoAction = "SEND_TEXT";
-  if (form.aiResponse) action = "FORWARD_TO_AI";
-  else if (form.escalate || form.assignToAgent) action = "ESCALATE_TO_HUMAN";
-  else if (form.tagId && !form.responseText.trim()) action = "SET_TAG";
-
   return {
     name: form.name.trim(),
     trigger: form.trigger,
     keywords,
     matchMode: form.matchMode,
-    action,
+    action: form.action,
     responseText: form.responseText.trim() || null,
     tagId: form.tagId || null,
     priority,
@@ -1448,11 +1437,6 @@ function formatRelativeTime(value?: Date | string | null) {
   if (hours < 24) return `${hours} hours ago`;
   const days = Math.round(hours / 24);
   return `${days} days ago`;
-}
-
-function getTodayCount(rule: Rule) {
-  if (!rule.isActive) return 0;
-  return (rule.id.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0) + rule.priority) % 36;
 }
 
 function getFullConditionText(rule: Rule) {

@@ -11,48 +11,61 @@ interface TemplateCardProps {
 }
 
 export function TemplateCard({ template, isSelected, onClick }: TemplateCardProps) {
-  // Dynamically resolve icon from Lucide
-  const Icon = (LucideIcons as any)[template.icon] || LucideIcons.LayoutTemplate;
+  const iconMap = LucideIcons as unknown as Record<
+    string,
+    React.ComponentType<{ className?: string }>
+  >;
+  const Icon = iconMap[template.icon] || LucideIcons.LayoutTemplate;
 
   return (
-    <Card 
+    <Card
       onClick={onClick}
-      className={`group cursor-pointer relative overflow-hidden transition-all duration-300 hover:shadow-lg border-2 ${
-        isSelected ? "border-primary bg-primary/5" : "border-neutral-100 hover:border-primary/30"
+      className={`group cursor-pointer relative overflow-hidden rounded-2xl transition-all duration-200 hover:shadow-md border-2 ${
+        isSelected
+          ? "border-primary bg-primary/5"
+          : "border-border bg-card hover:border-primary/40"
       }`}
     >
       {isSelected && (
-        <div className="absolute top-4 right-4 text-primary animate-in fade-in zoom-in">
-          <CheckCircle2 className="h-6 w-6" />
+        <div className="absolute top-4 right-4 text-primary">
+          <CheckCircle2 className="h-5 w-5" />
         </div>
       )}
 
       <CardContent className="p-6">
-        <div className={`inline-flex p-3 rounded-xl mb-4 ${isSelected ? "bg-primary text-primary-foreground" : "bg-neutral-100 text-neutral-600 group-hover:bg-primary/10 group-hover:text-primary transition-colors"}`}>
-          <Icon className="h-6 w-6" />
+        <div
+          className={`inline-flex p-3 rounded-xl mb-4 transition-colors ${
+            isSelected
+              ? "bg-primary text-primary-foreground"
+              : "bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary"
+          }`}
+        >
+          <Icon className="h-5 w-5" />
         </div>
 
-        <h3 className="text-lg font-bold mb-2 text-neutral-900 group-hover:text-primary transition-colors">
+        <h3 className="font-display text-lg font-semibold mb-2 text-foreground group-hover:text-primary transition-colors">
           {template.name}
         </h3>
-        
-        <p className="text-sm text-neutral-500 mb-6 min-h-[40px]">
+
+        <p className="text-sm text-muted-foreground mb-5 min-h-[40px]">
           {template.description}
         </p>
 
         <div className="space-y-2">
-          <p className="text-xs font-bold uppercase tracking-wider text-neutral-400">Perfect for:</p>
-          <ul className="text-sm text-neutral-600 space-y-1">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Best suited for
+          </p>
+          <ul className="text-sm text-foreground/85 space-y-1.5">
             {template.exampleUseCases.map((useCase, i) => (
               <li key={i} className="flex items-center gap-2">
-                <div className="h-1.5 w-1.5 rounded-full bg-primary/40" />
+                <div className="h-1.5 w-1.5 rounded-full bg-primary/60" />
                 {useCase}
               </li>
             ))}
           </ul>
         </div>
-        
-        <div className="mt-6 flex items-center text-sm font-semibold text-primary opacity-0 group-hover:opacity-100 transition-opacity -translate-x-2 group-hover:translate-x-0 transform duration-300">
+
+        <div className="mt-6 flex items-center text-sm font-semibold text-primary opacity-0 group-hover:opacity-100 transition-opacity">
           Preview Template <ArrowRight className="ml-1 h-4 w-4" />
         </div>
       </CardContent>

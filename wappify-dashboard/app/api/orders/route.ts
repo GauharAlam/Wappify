@@ -1,42 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getAuthContext } from "@/lib/auth-utils";
+import { requireApiContext } from "@/lib/auth-utils";
 
 export const dynamic = "force-dynamic";
 
-
 export async function GET(req: NextRequest) {
-  const context = await getAuthContext();
-  const orgId = context?.org?.id;
-
-  if (!orgId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireApiContext({ requireOrg: true });
+  if (!auth.ok) return auth.response;
 
   try {
     const { searchParams } = new URL(req.url);
 
-    const page   = Math.max(1, parseInt(searchParams.get("page")  ?? "1",  10));
-    const limit  = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") ?? "50", 10)));
+    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") ?? "50", 10) || 50));
     const status = searchParams.get("status") ?? undefined;
     const search = searchParams.get("search")?.trim() ?? undefined;
 
     const skip = (page - 1) * limit;
 
-    // ── Build where clause ────────────────────────────────────────────
-    const where: Record<string, unknown> = { orgId };
+    const where: Prisma.OrderWhereInput = { orgId: auth.org.id };
 
-    if (status && status !== "ALL") where.status = status;
+    if (status && status !== "ALL" && ["PENDING", "PAID", "SHIPPED", "DELIVERED", "CANCELLED"].includes(status)) {
+      where.status = status as "PENDING" | "PAID" | "SHIPPED" | "DELIVERED" | "CANCELLED";
+    }
 
     if (search) {
       where.OR = [
         {
-          customer: {
+          contact: {
             name: { contains: search, mode: "insensitive" },
           },
         },
         {
-          customer: {
+          contact: {
             waId: { contains: search },
           },
         },
@@ -46,7 +43,6 @@ export async function GET(req: NextRequest) {
       ];
     }
 
-    // ── Run query + count in parallel ─────────────────────────────────
     const [orders, totalCount] = await Promise.all([
       prisma.order.findMany({
         where,
@@ -69,7 +65,6 @@ export async function GET(req: NextRequest) {
       prisma.order.count({ where }),
     ]);
 
-    // ── Serialize Decimal + Date fields ────────────────────────────────
     const serialized = orders.map((order) => ({
       id: order.id,
       shortId: order.id.slice(0, 8).toUpperCase(),
@@ -107,86 +102,57 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (error: unknown) {
-    const message =
-      error instanceof Error ? error.message : "Unknown error occurred";
+    const message = error instanceof Error ? error.message : "Unknown error occurred";
     console.error("[API /orders GET] Error:", message);
-    return NextResponse.json(
-      { success: false, message },
-      { status: 500 },
-    );
+    return NextResponse.json({ success: false, message }, { status: 500 });
   }
 }
-
-// ─────────────────────────────────────────────
-// PATCH /api/orders
-// Updates order status with transition validation.
-// Body: { orderId: string, status: "SHIPPED" | "DELIVERED" | "CANCELLED" }
-// ─────────────────────────────────────────────
 
 const VALID_TRANSITIONS: Record<string, string[]> = {
   PENDING: ["CANCELLED"],
   PAID: ["SHIPPED", "CANCELLED"],
   SHIPPED: ["DELIVERED", "CANCELLED"],
-  DELIVERED: [], // terminal state
-  CANCELLED: [], // terminal state
+  DELIVERED: [],
+  CANCELLED: [],
 };
 
 export async function PATCH(req: NextRequest) {
-  const context = await getAuthContext();
-  const orgId = context?.org?.id;
-
-  if (!orgId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN", "AGENT"] });
+  if (!auth.ok) return auth.response;
 
   try {
     let body: unknown;
     try {
       body = await req.json();
     } catch {
-      return NextResponse.json(
-        { success: false, message: "Invalid JSON body." },
-        { status: 400 },
-      );
+      return NextResponse.json({ success: false, message: "Invalid JSON body." }, { status: 400 });
     }
 
     const { orderId, status } = body as Record<string, unknown>;
 
-    // ── Validate inputs ──────────────────────────
     if (!orderId || typeof orderId !== "string") {
-      return NextResponse.json(
-        { success: false, message: "orderId is required." },
-        { status: 400 },
-      );
+      return NextResponse.json({ success: false, message: "orderId is required." }, { status: 400 });
     }
 
     const validStatuses = ["SHIPPED", "DELIVERED", "CANCELLED"];
-    if (!status || !validStatuses.includes(status as string)) {
+    if (!status || typeof status !== "string" || !validStatuses.includes(status)) {
       return NextResponse.json(
-        {
-          success: false,
-          message: `status must be one of: ${validStatuses.join(", ")}`,
-        },
+        { success: false, message: `status must be one of: ${validStatuses.join(", ")}` },
         { status: 400 },
       );
     }
 
-    // ── Fetch current order ──────────────────────
     const order = await prisma.order.findFirst({
-      where: { id: orderId as string, orgId },
+      where: { id: orderId, orgId: auth.org.id },
       select: { id: true, status: true },
     });
 
     if (!order) {
-      return NextResponse.json(
-        { success: false, message: "Order not found." },
-        { status: 404 },
-      );
+      return NextResponse.json({ success: false, message: "Order not found." }, { status: 404 });
     }
 
-    // ── Validate transition ──────────────────────
     const allowed = VALID_TRANSITIONS[order.status] || [];
-    if (!allowed.includes(status as string)) {
+    if (!allowed.includes(status)) {
       return NextResponse.json(
         {
           success: false,
@@ -196,23 +162,10 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    // ── Update order ─────────────────────────────
     const updated = await prisma.order.update({
-      where: { id: orderId as string },
+      where: { id: order.id },
       data: { status: status as "SHIPPED" | "DELIVERED" | "CANCELLED" },
-      include: {
-        contact: { select: { name: true, waId: true } },
-        items: {
-          include: {
-            product: { select: { name: true } },
-          },
-        },
-      },
     });
-
-    console.log(
-      `[API /orders PATCH] Order ${orderId} status: ${order.status} → ${status}`,
-    );
 
     return NextResponse.json({
       success: true,
@@ -225,12 +178,8 @@ export async function PATCH(req: NextRequest) {
       },
     });
   } catch (error: unknown) {
-    const message =
-      error instanceof Error ? error.message : "Failed to update order";
+    const message = error instanceof Error ? error.message : "Failed to update order";
     console.error("[API /orders PATCH] Error:", message);
-    return NextResponse.json(
-      { success: false, message },
-      { status: 500 },
-    );
+    return NextResponse.json({ success: false, message }, { status: 500 });
   }
 }

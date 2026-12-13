@@ -1,21 +1,40 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { Providers } from "@/components/Providers";
 import "./globals.css";
 
 const inter = Inter({
   subsets: ["latin"],
-  variable: "--font-inter",
+  variable: "--font-sans",
+});
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  variable: "--font-display",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-mono",
 });
 
 export const metadata: Metadata = {
   title: {
-    default: "Wappify — WhatsApp Growth Platform",
+    default: "Wappify — WhatsApp Commerce OS",
     template: "%s | Wappify",
   },
   description:
-    "The all-in-one WhatsApp platform to market, sell products, automate conversations, and build lasting customer relationships.",
-  keywords: ["whatsapp", "commerce", "automation", "d2c", "india", "ai"],
+    "Omnichannel WhatsApp inbox, AI catalog shopping assistant, instant Razorpay & UPI checkouts, and customer CRM built for modern D2C commerce.",
+  keywords: [
+    "whatsapp commerce",
+    "ai inbox",
+    "whatsapp bot",
+    "d2c india",
+    "conversational commerce",
+    "razorpay whatsapp",
+  ],
 };
 
 export default function RootLayout({
@@ -25,7 +44,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className="scroll-smooth" suppressHydrationWarning>
-      <body className={`${inter.variable} font-sans antialiased`}>
+      <body
+        className={`${inter.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable} font-sans antialiased`}
+      >
         <Providers>{children}</Providers>
       </body>
     </html>

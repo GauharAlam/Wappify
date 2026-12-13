@@ -10,7 +10,7 @@ export default async function CommerceOverviewPage() {
   const [products, orders, paidOrders] = await Promise.all([
     prisma.product.count({ where: { orgId: org.id, isActive: true } }),
     prisma.order.count({ where: { orgId: org.id } }),
-    prisma.order.count({ where: { orgId: org.id, status: "PAID" } }),
+    prisma.order.count({ where: { orgId: org.id, status: { in: ["PAID", "SHIPPED", "DELIVERED"] } } }),
   ]);
   const productModule = getModuleByKey("commerce")!;
 

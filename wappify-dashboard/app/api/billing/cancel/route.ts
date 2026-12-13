@@ -1,46 +1,23 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { cancelSubscription } from "@/lib/razorpay-billing";
-import { getAuthContext } from "@/lib/auth-utils";
+import { requireApiContext } from "@/lib/auth-utils";
 
 export const dynamic = "force-dynamic";
 
+export async function POST() {
+  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN"] });
+  if (!auth.ok) return auth.response;
 
-// ─────────────────────────────────────────────
-// POST /api/billing/cancel
-// Cancels the merchant's active Razorpay
-// subscription at the end of the billing cycle.
-// ─────────────────────────────────────────────
-
-export async function POST(req: NextRequest) {
   try {
-    const context = await getAuthContext();
-
-    if (!context?.appUser?.id) {
-      return NextResponse.json(
-        { success: false, message: "Unauthorized" },
-        { status: 401 }
-      );
-    }
-
-    // ── Find org + subscription ────────
-    const org = context.org;
-
-    if (!org) {
-      return NextResponse.json(
-        { success: false, message: "No organization found." },
-        { status: 404 }
-      );
-    }
-
     const sub = await prisma.subscription.findUnique({
-      where: { orgId: org.id },
+      where: { orgId: auth.org.id },
     });
 
     if (!sub) {
       return NextResponse.json(
         { success: false, message: "No active subscription found." },
-        { status: 404 }
+        { status: 404 },
       );
     }
 
@@ -50,24 +27,14 @@ export async function POST(req: NextRequest) {
           success: false,
           message: `Subscription is already ${sub.status.toLowerCase()}.`,
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
-    if (!sub.razorpaySubscriptionId) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "No Razorpay subscription ID linked.",
-        },
-        { status: 400 }
-      );
+    if (sub.razorpaySubscriptionId) {
+      await cancelSubscription(sub.razorpaySubscriptionId, true);
     }
 
-    // ── Cancel on Razorpay ──────────────────
-    await cancelSubscription(sub.razorpaySubscriptionId, true);
-
-    // ── Update DB ───────────────────────────
     await prisma.subscription.update({
       where: { id: sub.id },
       data: {
@@ -76,26 +43,17 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    console.log(
-      `[BILLING API] ✅ Subscription cancelled for org ${org.id}`
-    );
-
     return NextResponse.json({
       success: true,
       message:
         "Subscription cancelled. You will have access until the end of your current billing period.",
     });
-  } catch (error: any) {
-    console.error(
-      "[BILLING API] Error cancelling subscription:",
-      error?.message
-    );
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Failed to cancel subscription";
+    console.error("[BILLING API] Error cancelling subscription:", message);
     return NextResponse.json(
-      {
-        success: false,
-        message: error?.message || "Failed to cancel subscription",
-      },
-      { status: 500 }
+      { success: false, message },
+      { status: 500 },
     );
   }
 }

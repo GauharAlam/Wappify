@@ -24,8 +24,8 @@ export default async function CrmOverviewPage() {
       ]}
       nextSteps={[
         { title: "Explore contacts", description: "View customer profiles and activity history.", href: "/contacts" },
-        { title: "Review conversations", description: "Use recent interactions as customer context.", href: "/inbox" },
-        { title: "Plan your pipeline", description: "Leads and deals are the next CRM foundation.", href: "/crm/pipeline" },
+        { title: "Review conversations", description: "Use recent interactions and LTV context in Live Inbox.", href: "/inbox" },
+        { title: "Inspect customer orders", description: "Review order payments and fulfillment status.", href: "/orders" },
       ]}
     />
   );

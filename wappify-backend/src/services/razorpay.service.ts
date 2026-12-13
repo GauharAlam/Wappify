@@ -1,14 +1,5 @@
 import axios from "axios";
 
-// ─────────────────────────────────────────────
-// Types
-// ─────────────────────────────────────────────
-
-export interface RazorpayCredentials {
-  keyId: string;
-  keySecret: string;
-}
-
 export interface CreatePaymentLinkParams {
   amountInRupees: number;
   currency?: string;
@@ -16,7 +7,8 @@ export interface CreatePaymentLinkParams {
   customerPhone: string;
   customerName?: string;
   description: string;
-  credentials?: RazorpayCredentials;
+  keyId?: string;
+  keySecret?: string;
 }
 
 export interface RazorpayPaymentLink {
@@ -31,45 +23,42 @@ export interface RazorpayPaymentLink {
   created_at: number;
 }
 
-// ─────────────────────────────────────────────
-// Helpers
-// ─────────────────────────────────────────────
-
-const getRazorpayCredentials = (override?: RazorpayCredentials): { keyId: string; keySecret: string } => {
-  if (override?.keyId && override?.keySecret) {
-    return override;
-  }
-
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+const getRazorpayCredentials = (
+  overrideKeyId?: string,
+  overrideKeySecret?: string,
+): { keyId: string; keySecret: string } => {
+  const keyId = overrideKeyId?.trim() || process.env.RAZORPAY_KEY_ID;
+  const keySecret = overrideKeySecret?.trim() || process.env.RAZORPAY_KEY_SECRET;
 
   if (!keyId || !keySecret) {
     throw new Error(
-      "Razorpay credentials are not configured for this merchant and RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not set in .env"
+      "Razorpay credentials are not configured for this organization or environment.",
     );
   }
 
   return { keyId, keySecret };
 };
 
-// Razorpay works in paise (1 INR = 100 paise)
 const rupeesToPaise = (rupees: number): number => Math.round(rupees * 100);
 
-// Payment links expire in 24 hours by default
 const getExpiryTimestamp = (hoursFromNow = 24): number =>
   Math.floor(Date.now() / 1000) + hoursFromNow * 60 * 60;
 
-// ─────────────────────────────────────────────
-// Create Payment Link
-// ─────────────────────────────────────────────
+const formatCustomerPhone = (rawPhone: string): string => {
+  const digits = rawPhone.replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.length === 10) return `+91${digits}`;
+  return `+${digits}`;
+};
 
 export const createPaymentLink = async (
-  params: CreatePaymentLinkParams
+  params: CreatePaymentLinkParams,
 ): Promise<RazorpayPaymentLink> => {
-  const { keyId, keySecret } = getRazorpayCredentials(params.credentials);
+  const { keyId, keySecret } = getRazorpayCredentials(params.keyId, params.keySecret);
   const baseUrl = process.env.BASE_URL;
 
   const amountInPaise = rupeesToPaise(params.amountInRupees);
+  const formattedPhone = formatCustomerPhone(params.customerPhone);
 
   const payload: Record<string, unknown> = {
     amount: amountInPaise,
@@ -77,12 +66,9 @@ export const createPaymentLink = async (
     description: params.description,
     reference_id: params.orderId,
     customer: {
-      contact: params.customerPhone.startsWith("+")
-        ? params.customerPhone
-        : `+91${params.customerPhone}`,
+      ...(formattedPhone ? { contact: formattedPhone } : {}),
       name: params.customerName || "Customer",
     },
-    // We handle notification via WhatsApp ourselves
     notify: {
       sms: false,
       email: false,
@@ -91,16 +77,10 @@ export const createPaymentLink = async (
     expire_by: getExpiryTimestamp(24),
   };
 
-  // Only attach callback if BASE_URL is configured
   if (baseUrl) {
-    payload.callback_url = `${baseUrl}/api/webhooks/razorpay`;
+    payload.callback_url = `${baseUrl.replace(/\/$/, "")}/api/webhooks/razorpay`;
     payload.callback_method = "get";
   }
-
-  console.log("[RAZORPAY] Creating payment link...");
-  console.log("[RAZORPAY] Reference (Order ID) :", params.orderId);
-  console.log("[RAZORPAY] Amount (paise)        :", amountInPaise);
-  console.log("[RAZORPAY] Customer Phone        :", params.customerPhone);
 
   try {
     const response = await axios.post<RazorpayPaymentLink>(
@@ -114,40 +94,26 @@ export const createPaymentLink = async (
         headers: {
           "Content-Type": "application/json",
         },
-      }
+        timeout: 15000,
+      },
     );
 
-    const link = response.data;
-
-    console.log("[RAZORPAY] ✅ Payment link created successfully");
-    console.log("[RAZORPAY] Link ID   :", link.id);
-    console.log("[RAZORPAY] Short URL :", link.short_url);
-    console.log("[RAZORPAY] Status    :", link.status);
-
-    return link;
+    return response.data;
   } catch (error: any) {
     const errData = error?.response?.data || error?.message || error;
-    console.error(
-      "[RAZORPAY ERROR] Failed to create payment link:",
-      JSON.stringify(errData, null, 2)
-    );
-    throw new Error(
-      `Razorpay payment link creation failed: ${JSON.stringify(errData)}`
-    );
+    console.error("[RAZORPAY ERROR] Failed to create payment link:", errData);
+    throw new Error(`Razorpay payment link creation failed: ${JSON.stringify(errData)}`);
   }
 };
 
-// ─────────────────────────────────────────────
-// Fetch Payment Link (for status polling)
-// ─────────────────────────────────────────────
-
 export const fetchPaymentLink = async (
   paymentLinkId: string,
-  credentials?: RazorpayCredentials
+  credentials?: { keyId?: string; keySecret?: string },
 ): Promise<RazorpayPaymentLink> => {
-  const { keyId, keySecret } = getRazorpayCredentials(credentials);
-
-  console.log("[RAZORPAY] Fetching payment link:", paymentLinkId);
+  const { keyId, keySecret } = getRazorpayCredentials(
+    credentials?.keyId,
+    credentials?.keySecret,
+  );
 
   try {
     const response = await axios.get<RazorpayPaymentLink>(
@@ -157,19 +123,14 @@ export const fetchPaymentLink = async (
           username: keyId,
           password: keySecret,
         },
-      }
+        timeout: 15000,
+      },
     );
 
-    console.log("[RAZORPAY] Link status:", response.data.status);
     return response.data;
   } catch (error: any) {
     const errData = error?.response?.data || error?.message || error;
-    console.error(
-      "[RAZORPAY ERROR] Failed to fetch payment link:",
-      JSON.stringify(errData, null, 2)
-    );
-    throw new Error(
-      `Razorpay fetch failed: ${JSON.stringify(errData)}`
-    );
+    console.error("[RAZORPAY ERROR] Failed to fetch payment link:", errData);
+    throw new Error(`Razorpay fetch failed: ${JSON.stringify(errData)}`);
   }
 };

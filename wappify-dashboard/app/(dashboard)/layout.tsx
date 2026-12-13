@@ -15,13 +15,16 @@ export default async function DashboardLayout({
         orgName={org.name}
         email={appUser.email ?? undefined}
         role={membership.role}
+        userRole={appUser.role}
+        whatsappConnected={org.whatsappConnected}
       />
-      <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <Header
           userName={appUser.name || org.name || "User"}
           email={appUser.email ?? undefined}
           orgName={org.name}
           role={membership.role}
+          userRole={appUser.role}
         />
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 animate-fade-in">
           {children}

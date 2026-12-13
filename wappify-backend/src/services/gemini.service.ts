@@ -1,30 +1,28 @@
-import { GoogleGenerativeAI, Content } from "@google/generative-ai";
+import {
+  Content,
+  FunctionCallingConfigMode,
+  GoogleGenAI,
+  Part,
+} from "@google/genai";
 import { prisma } from "../lib/prisma";
+import { AI_TOOL_DECLARATIONS, executeAITool } from "./aiTools.service";
 
-// ─────────────────────────────────────────────
-// Gemini client singleton
-// ─────────────────────────────────────────────
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const MAX_TOOL_ROUNDS = 5;
 
-const getGeminiClient = (): GoogleGenerativeAI => {
+const getGeminiClient = (): GoogleGenAI => {
   const apiKey = process.env.GEMINI_API_KEY;
-
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY is not set in environment variables");
   }
-
-  return new GoogleGenerativeAI(apiKey);
+  return new GoogleGenAI({ apiKey });
 };
-
-// ─────────────────────────────────────────────
-// Dynamic Merchant Context Builder
-// Fetches merchant data + live product catalog
-// from the DB to construct the system prompt.
-// ─────────────────────────────────────────────
 
 interface MerchantContextData {
   merchantName: string;
   aiContext: string | null;
   products: Array<{
+    id: string;
     name: string;
     price: number;
     description: string | null;
@@ -32,74 +30,9 @@ interface MerchantContextData {
   }>;
 }
 
-const buildMerchantContext = (data: MerchantContextData): string => {
-  const { merchantName, aiContext, products } = data;
-
-  const productList =
-    products.length > 0
-      ? products
-          .map(
-            (p) =>
-              `- ${p.name} | Price: ₹${p.price} | ${p.description || "No description"} | Stock: ${p.stock} units`,
-          )
-          .join("\n")
-      : "No products currently available in the catalog.";
-
-  // If the merchant has custom AI context, use it. Otherwise, use the default.
-  const customContext = aiContext?.trim()
-    ? `\n\nADDITIONAL MERCHANT INSTRUCTIONS:\n${aiContext}`
-    : "";
-
-  return `
-You are a helpful, friendly shopping assistant for a D2C brand called "${merchantName}".
-Your job is to help customers browse products, answer questions about sizing, delivery, returns, and payments.
-
-LANGUAGE STYLE:
-- Communicate in a warm, conversational Hinglish (natural mix of Hindi and English).
-- Keep responses short and punchy — max 3-4 lines per reply.
-- Use emojis sparingly to keep it friendly, not overwhelming.
-- Never sound robotic or overly formal.
-
-WHAT YOU CAN DO:
-- Answer questions about the product catalog below.
-- Help customers choose the right size or product.
-- Explain store policies clearly.
-- Guide customers toward making a purchase.
-
-WHAT YOU MUST NOT DO:
-- Never make up product details, prices, or policies not listed below.
-- Never promise delivery dates or discounts you are not sure about.
-- Never discuss topics unrelated to shopping at ${merchantName}.
-
-CURRENT PRODUCT CATALOG:
-${productList}
-
-STORE POLICIES:
-- Delivery: Free shipping on orders above ₹999, otherwise ₹99 flat shipping charge.
-- Returns: 7-day hassle-free return policy. Item must be unused and in original packaging.
-- Payment: UPI (GPay, PhonePe, Paytm — zero fees), or Cards/Netbanking via Razorpay. COD is not available.
-- Delivery Time: 3-5 business days across India.
-- Exchanges: Size exchanges allowed within 7 days of delivery.
-${customContext}
-
-If a customer wants to buy something, guide them to type "buy [product name]" or "2" to proceed to checkout.
-If a customer wants to see the catalog, remind them to type "1".
-Always end your reply with a gentle nudge to help them take the next step.
-`.trim();
-};
-
-// ─────────────────────────────────────────────
-// Fetch merchant + products for context
-// ─────────────────────────────────────────────
-
 export const getMerchantContextData = async (orgId: string): Promise<MerchantContextData> => {
-
   if (!orgId) {
-    return {
-      merchantName: "Our Store",
-      aiContext: null,
-      products: [],
-    };
+    return { merchantName: "Our Store", aiContext: null, products: [] };
   }
 
   const merchant = await prisma.organization.findUnique({
@@ -109,29 +42,22 @@ export const getMerchantContextData = async (orgId: string): Promise<MerchantCon
       aiContext: true,
       products: {
         where: { isActive: true },
-        select: {
-          name: true,
-          price: true,
-          description: true,
-          stock: true,
-        },
+        select: { id: true, name: true, price: true, description: true, stock: true },
         orderBy: { createdAt: "asc" },
+        take: 25,
       },
     },
   });
 
   if (!merchant) {
-    return {
-      merchantName: "Our Store",
-      aiContext: null,
-      products: [],
-    };
+    return { merchantName: "Our Store", aiContext: null, products: [] };
   }
 
   return {
     merchantName: merchant.name,
     aiContext: merchant.aiContext,
     products: merchant.products.map((p) => ({
+      id: p.id,
       name: p.name,
       price: Number(p.price),
       description: p.description,
@@ -140,75 +66,142 @@ export const getMerchantContextData = async (orgId: string): Promise<MerchantCon
   };
 };
 
-// ─────────────────────────────────────────────
-// Generate AI Response
-// ─────────────────────────────────────────────
+const buildSystemInstruction = (data: MerchantContextData): string => {
+  const { merchantName, aiContext, products } = data;
+
+  const catalogPreview =
+    products.length > 0
+      ? products
+          .map(
+            (p) =>
+              `- [${p.id}] ${p.name} | ₹${p.price} | Stock: ${p.stock} | ${p.description || "No description"}`,
+          )
+          .join("\n")
+      : "No products currently listed.";
+
+  const customContext = aiContext?.trim()
+    ? `\n\nMERCHANT BRAND INSTRUCTIONS:\n${aiContext.trim()}`
+    : "";
+
+  return `
+You are a helpful, concise WhatsApp commerce concierge for "${merchantName}".
+
+COMMUNICATION STYLE:
+- Match the customer's language cleanly (friendly Hinglish or clear English).
+- Keep messages formatted for WhatsApp: concise (3–6 lines unless sharing an itemized cart/checkout summary), crisp bullets, sparing emojis.
+- Never invent product prices, stock, payment URLs, or order statuses — ALWAYS use your tools!
+
+AVAILABLE TOOLS & WORKFLOW:
+1. Call \`search_catalog\` when the customer asks for products, recommendations, or pricing.
+2. Call \`add_to_cart\`, \`view_cart\`, and \`remove_from_cart\` when the customer adds or adjusts items in their bag.
+3. Call \`checkout_cart\` whenever the customer wants to buy, pay, or check out — include the returned \`paymentUrl\` (and \`upiId\` if UPI mode) directly in your reply!
+4. Call \`check_order_status\` when the customer asks about an existing order or delivery.
+5. Call \`escalate_to_human\` if the customer explicitly asks for a human agent or needs manual support.
+
+STORE CATALOG SNAPSHOT (verify live stock via tools when adding/checking out):
+${catalogPreview}
+${customContext}
+`.trim();
+};
 
 export const generateAIResponse = async (
   orgId: string,
   userMessage: string,
   conversationHistory: Content[] = [],
+  customerWaId?: string,
+  customerName?: string,
 ): Promise<string> => {
   try {
-    const genAI = getGeminiClient();
-
-    // Build dynamic system instruction from DB
+    const ai = getGeminiClient();
     const contextData = await getMerchantContextData(orgId);
-    const systemInstruction = buildMerchantContext(contextData);
+    const systemInstruction = buildSystemInstruction(contextData);
+    const enableTools = Boolean(orgId && customerWaId);
 
-    const model = genAI.getGenerativeModel({
-      model: "gemini-1.5-flash",
-      systemInstruction,
-      generationConfig: {
-        maxOutputTokens: 350,
-        temperature: 0.75,
-        topP: 0.9,
+    const chat = ai.chats.create({
+      model: DEFAULT_MODEL,
+      history: conversationHistory,
+      config: {
+        systemInstruction,
+        temperature: 0.6,
+        ...(DEFAULT_MODEL.startsWith("gemini-2.5")
+          ? { thinkingConfig: { thinkingBudget: 0 } }
+          : {}),
+        ...(enableTools
+          ? {
+              tools: [{ functionDeclarations: AI_TOOL_DECLARATIONS }],
+              toolConfig: {
+                functionCallingConfig: {
+                  mode: FunctionCallingConfigMode.AUTO,
+                },
+              },
+            }
+          : {}),
       },
     });
 
-    console.log(`[GEMINI] Generating response with ${conversationHistory.length} history items and ${contextData.products.length} catalog products.`);
+    let totalTokens = 0;
+    let response = await chat.sendMessage({ message: userMessage });
+    totalTokens += response.usageMetadata?.totalTokenCount ?? 0;
 
-    const chat = model.startChat({
-      history: conversationHistory,
-    });
+    let rounds = 0;
+    while (
+      enableTools &&
+      response.functionCalls &&
+      response.functionCalls.length > 0 &&
+      rounds < MAX_TOOL_ROUNDS
+    ) {
+      rounds++;
+      const functionResponseParts: Part[] = [];
 
-    const result = await chat.sendMessage(userMessage);
-    const response = result.response;
-    const text = response.text();
-    const tokenCount = response.usageMetadata?.totalTokenCount || 0;
+      for (const call of response.functionCalls) {
+        if (!call.name) continue;
+        const result = await executeAITool({
+          orgId,
+          customerWaId: customerWaId!,
+          customerName,
+          toolName: call.name,
+          args: (call.args ?? {}) as Record<string, unknown>,
+        });
 
-    if (!text || text.trim() === "") {
-      console.warn(
-        "[GEMINI] Empty response received from Gemini, using fallback",
-      );
-      return "Mujhe samajh nahi aaya! 😅 Kya aap dobara pooch sakte hain? Aap *1* type karein catalog dekhne ke liye ya apna sawaal aur clearly poochein!";
+        functionResponseParts.push({
+          functionResponse: {
+            name: call.name,
+            response: { output: result },
+          },
+        });
+      }
+
+      if (functionResponseParts.length === 0) break;
+      response = await chat.sendMessage({ message: functionResponseParts });
+      totalTokens += response.usageMetadata?.totalTokenCount ?? 0;
     }
 
-    console.log(`[GEMINI] Response generated successfully (${tokenCount} tokens).`);
+    if (orgId && totalTokens > 0) {
+      prisma.organization
+        .update({
+          where: { id: orgId },
+          data: { geminiTokensUsed: { increment: totalTokens } },
+        })
+        .catch((err) => {
+          console.error("[GEMINI METRICS] Failed to track token count:", err);
+        });
+    }
 
-    // Track usage in the database asynchronously
-    if (orgId && tokenCount > 0) {
-      prisma.organization.update({
-        where: { id: orgId },
-        data: { geminiTokensUsed: { increment: tokenCount } },
-      }).catch(err => {
-        console.error("[GEMINI METRICS] Failed to track token count:", err?.message || err);
-      });
+    const text = response.text?.trim();
+    if (!text) {
+      return "Mujhe samajh nahi aaya! 😅 Kya aap thoda clearly bata sakte hain? Aap *1* type karke catalog bhi dekh sakte hain.";
     }
 
     return text;
-  } catch (error: any) {
-    console.error("[GEMINI ERROR] Failed to generate AI response");
-    console.error("[GEMINI ERROR] Message:", error?.message || "Unknown error");
-    console.error("[GEMINI ERROR] Stack:", error?.stack || "No stack trace");
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("[GEMINI ERROR] Failed to generate AI response:", message);
 
-    if (error?.message?.includes("API_KEY")) {
-      throw new Error(
-        "Invalid Gemini API Key. Please check GEMINI_API_KEY in your .env file.",
-      );
+    if (message.includes("API_KEY")) {
+      throw new Error("Invalid Gemini API Key. Check GEMINI_API_KEY in environment variables.");
     }
 
-    if (error?.message?.includes("quota") || error?.message?.includes("429")) {
+    if (message.includes("quota") || message.includes("429")) {
       return "Abhi server busy hai! 🙏 Thodi der baad try karein. Meanwhile *1* type karein catalog dekhne ke liye.";
     }
 

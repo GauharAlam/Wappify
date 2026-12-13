@@ -51,10 +51,11 @@ export async function POST() {
     }
 
     return NextResponse.json({ success: true, redirect: "/inbox" });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[API /onboarding/skip] Error:", error);
+    const message = error instanceof Error ? error.message : "Failed to skip onboarding";
     return NextResponse.json(
-      { error: error?.message || "Failed to skip onboarding" },
+      { error: message },
       { status: 500 }
     );
   }

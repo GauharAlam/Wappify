@@ -1,89 +1,79 @@
-import { Content } from "@google/generative-ai";
+import { Content } from "@google/genai";
 import { redis } from "../lib/redis";
 
-// ─────────────────────────────────────────────
-// Redis-backed conversation store with memory fallback
-// Keyed by WhatsApp ID → array of Gemini Content.
-// Persists user session across server reboots.
-// ─────────────────────────────────────────────
-
-const MAX_MESSAGES_PER_CONVERSATION = 10;
+const MAX_MESSAGES_PER_CONVERSATION = 12;
 const CONVERSATION_TTL_SECONDS = 60 * 60; // 1 hour
+const CONVERSATION_TTL_MS = CONVERSATION_TTL_SECONDS * 1000;
+const CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
 
-// In-memory fallback in case Redis is offline or degraded
-const memoryFallback = new Map<string, Content[]>();
+interface ConversationEntry {
+  history: Content[];
+  lastActivityAt: number;
+}
 
-const getRedisKey = (waId: string) => `convo:${waId}`;
+const fallbackStore = new Map<string, ConversationEntry>();
 
-/**
- * Returns the conversation history for a given WhatsApp ID.
- * Retrieves from Redis with in-memory fallback.
- */
-export const getConversationHistory = async (waId: string): Promise<Content[]> => {
-  try {
-    const raw = await redis.get(getRedisKey(waId));
-    if (raw) {
-      return JSON.parse(raw) as Content[];
+const buildKey = (orgId: string, waId: string): string => `conv:${orgId}:${waId}`;
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of fallbackStore.entries()) {
+    if (now - entry.lastActivityAt > CONVERSATION_TTL_MS) {
+      fallbackStore.delete(key);
     }
-  } catch (err: any) {
-    console.warn("[CONVERSATION STORE] Redis get failed, using memory fallback:", err?.message);
-    const fallback = memoryFallback.get(waId);
-    if (fallback) return [...fallback];
   }
-  return [];
+}, CLEANUP_INTERVAL_MS);
+
+export const getConversationHistory = async (
+  orgId: string,
+  waId: string,
+): Promise<Content[]> => {
+  const key = buildKey(orgId, waId);
+
+  try {
+    const raw = await redis.get(key);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Content[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (err) {
+    console.warn("[CONVERSATION STORE] Redis read failed, using memory fallback:", err);
+  }
+
+  const entry = fallbackStore.get(key);
+  return entry ? [...entry.history] : [];
 };
 
-/**
- * Appends a message to the conversation history in Redis.
- * Trims old messages if the history exceeds MAX_MESSAGES_PER_CONVERSATION.
- *
- * @param waId - The WhatsApp ID of the customer
- * @param role - "user" or "model"
- * @param text - The message text
- */
 export const addToConversation = async (
+  orgId: string,
   waId: string,
   role: "user" | "model",
   text: string,
 ): Promise<void> => {
-  let history = await getConversationHistory(waId);
+  const key = buildKey(orgId, waId);
+  const current = await getConversationHistory(orgId, waId);
+  const next: Content[] = [...current, { role, parts: [{ text }] }].slice(
+    -MAX_MESSAGES_PER_CONVERSATION,
+  );
 
-  history.push({
-    role,
-    parts: [{ text }],
-  });
-
-  // Trim to keep only the last N messages
-  if (history.length > MAX_MESSAGES_PER_CONVERSATION) {
-    history = history.slice(-MAX_MESSAGES_PER_CONVERSATION);
-  }
-
-  memoryFallback.set(waId, history);
+  fallbackStore.set(key, { history: next, lastActivityAt: Date.now() });
 
   try {
-    await redis.setex(getRedisKey(waId), CONVERSATION_TTL_SECONDS, JSON.stringify(history));
-  } catch (err: any) {
-    console.warn("[CONVERSATION STORE] Redis setex failed, stored in memory fallback:", err?.message);
+    await redis.setex(key, CONVERSATION_TTL_SECONDS, JSON.stringify(next));
+  } catch (err) {
+    console.warn("[CONVERSATION STORE] Redis write failed, kept in memory fallback:", err);
   }
 };
 
-/**
- * Clears the conversation history for a given customer in Redis.
- * Useful when a customer starts a new session (e.g., sends "hi").
- */
-export const clearConversation = async (waId: string): Promise<void> => {
-  memoryFallback.delete(waId);
+export const clearConversation = async (orgId: string, waId: string): Promise<void> => {
+  const key = buildKey(orgId, waId);
+  fallbackStore.delete(key);
+
   try {
-    await redis.del(getRedisKey(waId));
-  } catch (err: any) {
-    console.warn("[CONVERSATION STORE] Redis del failed:", err?.message);
+    await redis.del(key);
+  } catch (err) {
+    console.warn("[CONVERSATION STORE] Redis delete failed:", err);
   }
 };
 
-/**
- * Returns the number of active conversations in the in-memory fallback.
- * Useful for health checks and debug monitoring.
- */
-export const getActiveConversationCount = (): number => {
-  return memoryFallback.size;
-};
+export const getActiveConversationCount = (): number => fallbackStore.size;

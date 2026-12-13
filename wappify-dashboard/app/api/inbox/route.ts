@@ -1,36 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getAuthContext } from "@/lib/auth-utils";
+import { requireApiContext } from "@/lib/auth-utils";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 
 export const dynamic = "force-dynamic";
 
-// ─────────────────────────────────────────────
-// GET /api/inbox — List conversations
-// ─────────────────────────────────────────────
-
 export async function GET(req: NextRequest) {
-  const context = await getAuthContext();
-  if (!context?.org) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireApiContext({ requireOrg: true });
+  if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(req.url);
   const status = searchParams.get("status");
+  const escalatedOnly = searchParams.get("escalated") === "true";
   const assignedToMe = searchParams.get("mine") === "true";
-  const search = searchParams.get("search");
-  const page = parseInt(searchParams.get("page") || "1");
-  const limit = parseInt(searchParams.get("limit") || "50");
+  const search = searchParams.get("search")?.trim();
+  const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "50", 10) || 50));
 
   try {
-    const where: any = { orgId: context.org.id };
+    const where: Prisma.ConversationWhereInput = { orgId: auth.org.id };
 
     if (status && ["OPEN", "ASSIGNED", "RESOLVED", "CLOSED"].includes(status)) {
-      where.status = status;
+      where.status = status as "OPEN" | "ASSIGNED" | "RESOLVED" | "CLOSED";
     }
 
-    if (assignedToMe && context.membership) {
-      where.assignedToId = context.membership.id;
+    if (escalatedOnly) {
+      where.isEscalated = true;
+    }
+
+    if (assignedToMe) {
+      where.assignedToId = auth.membership.id;
     }
 
     if (search) {
@@ -50,7 +50,12 @@ export async function GET(req: NextRequest) {
             select: { id: true, name: true, waId: true },
           },
           assignedTo: {
-            select: { id: true, email: true, role: true, user: { select: { name: true, image: true } } },
+            select: {
+              id: true,
+              email: true,
+              role: true,
+              user: { select: { name: true, image: true } },
+            },
           },
           tags: {
             include: { tag: true },
@@ -72,77 +77,84 @@ export async function GET(req: NextRequest) {
     console.error("[API /inbox GET] Error:", error);
     return NextResponse.json(
       { success: false, message: "Failed to fetch conversations." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
 
-// ─────────────────────────────────────────────
-// POST /api/inbox — Send a message from dashboard
-// ─────────────────────────────────────────────
-
 export async function POST(req: NextRequest) {
-  const context = await getAuthContext();
-  if (!context?.org || !context.membership) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN", "AGENT"] });
+  if (!auth.ok) return auth.response;
 
   try {
-    const { conversationId, content } = await req.json();
+    const { conversationId, content } = (await req.json()) as {
+      conversationId?: string;
+      content?: string;
+    };
 
     if (!conversationId || !content?.trim()) {
       return NextResponse.json(
         { success: false, message: "Conversation ID and message content are required." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
-    // Verify conversation belongs to this org
+    const trimmedContent = content.trim();
+
     const conversation = await prisma.conversation.findFirst({
-      where: { id: conversationId, orgId: context.org.id },
+      where: { id: conversationId, orgId: auth.org.id },
       include: { contact: true },
     });
 
     if (!conversation) {
       return NextResponse.json(
         { success: false, message: "Conversation not found." },
-        { status: 404 }
+        { status: 404 },
       );
     }
 
-    // Create the message record
+    // Send via WhatsApp first so the inbox doesn't record undelivered messages as sent.
+    try {
+      await sendWhatsAppMessage(auth.org.id, conversation.contact.waId, trimmedContent);
+    } catch (waError: unknown) {
+      const msg = waError instanceof Error ? waError.message : "Failed to deliver WhatsApp message";
+      console.error("[API /inbox POST] WhatsApp send failed:", msg);
+      return NextResponse.json(
+        { success: false, message: `Could not send WhatsApp message: ${msg}` },
+        { status: 502 },
+      );
+    }
+
     const message = await prisma.message.create({
       data: {
-        orgId: context.org.id,
+        orgId: auth.org.id,
         conversationId,
         direction: "OUTBOUND",
-        content: content.trim(),
+        content: trimmedContent,
         type: "TEXT",
-        senderMemberId: context.membership.id,
+        senderMemberId: auth.membership.id,
+      },
+      include: {
+        senderMember: {
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            user: { select: { name: true, image: true } },
+          },
+        },
       },
     });
 
-    // Update conversation metadata
     await prisma.conversation.update({
       where: { id: conversationId },
       data: {
         lastMessageAt: message.createdAt,
-        lastMessagePreview: content.trim().slice(0, 100),
+        lastMessagePreview: trimmedContent.slice(0, 100),
         status: conversation.status === "OPEN" ? "ASSIGNED" : conversation.status,
-        assignedToId: conversation.assignedToId ?? context.membership.id,
+        assignedToId: conversation.assignedToId ?? auth.membership.id,
       },
     });
-
-    // Send via unified Twilio WhatsApp backend service
-    try {
-      await sendWhatsAppMessage(
-        context.org.id,
-        conversation.contact.waId,
-        content.trim()
-      );
-    } catch (waError) {
-      console.error("[API /inbox POST] Failed to send WhatsApp message:", waError);
-    }
 
     return NextResponse.json({
       success: true,
@@ -152,7 +164,7 @@ export async function POST(req: NextRequest) {
     console.error("[API /inbox POST] Error:", error);
     return NextResponse.json(
       { success: false, message: "Failed to send message." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

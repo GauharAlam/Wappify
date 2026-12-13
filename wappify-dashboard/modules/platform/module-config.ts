@@ -1,20 +1,21 @@
-import type { LucideIcon } from "lucide-react";
 import {
   BarChart3,
   Bot,
-  Boxes,
-  Building2,
-  ContactRound,
-  FileText,
-  LayoutDashboard,
+  CreditCard,
+  Home,
+  Inbox,
   Megaphone,
   MessageSquareMore,
   Package,
-  Settings2,
+  Settings,
+  ShieldCheck,
   ShoppingBag,
+  ShoppingCart,
+  Users,
   UsersRound,
-  Workflow,
+  type LucideIcon,
 } from "lucide-react";
+import type { OrgRole, UserRole } from "@prisma/client";
 
 export type ModuleKey =
   | "marketing"
@@ -25,13 +26,24 @@ export type ModuleKey =
   | "analytics"
   | "settings";
 
-export type ModuleNavItem = {
+export interface NavItem {
   label: string;
   href: string;
-  status?: "live" | "building";
-};
+  icon: LucideIcon;
+  roles?: OrgRole[];
+}
 
-export type ModuleDefinition = {
+export interface NavSection {
+  title: string;
+  items: NavItem[];
+}
+
+export interface ModuleNavItem {
+  label: string;
+  href: string;
+}
+
+export interface ModuleDefinition {
   key: ModuleKey;
   label: string;
   description: string;
@@ -40,184 +52,170 @@ export type ModuleDefinition = {
   accent: string;
   metricLabel: string;
   navigation: ModuleNavItem[];
+}
+
+export const SIDEBAR_SECTIONS: NavSection[] = [
+  {
+    title: "Workspace",
+    items: [
+      { label: "Home", href: "/dashboard", icon: Home },
+      { label: "Live Inbox", href: "/inbox", icon: Inbox },
+    ],
+  },
+  {
+    title: "Commerce",
+    items: [
+      { label: "Products", href: "/products", icon: Package },
+      { label: "Orders", href: "/orders", icon: ShoppingCart },
+    ],
+  },
+  {
+    title: "Growth",
+    items: [
+      { label: "Contacts", href: "/contacts", icon: Users },
+      { label: "Broadcasts", href: "/broadcast", icon: Megaphone, roles: ["OWNER", "ADMIN"] },
+      { label: "Automation", href: "/automation", icon: Bot },
+      { label: "Analytics", href: "/analytics", icon: BarChart3 },
+    ],
+  },
+  {
+    title: "Manage",
+    items: [
+      { label: "Settings", href: "/settings", icon: Settings, roles: ["OWNER", "ADMIN"] },
+      { label: "Team", href: "/team", icon: UsersRound, roles: ["OWNER", "ADMIN"] },
+      { label: "Billing", href: "/billing", icon: CreditCard, roles: ["OWNER", "ADMIN"] },
+    ],
+  },
+];
+
+export const ADMIN_NAV_ITEM: NavItem = {
+  label: "Admin Console",
+  href: "/admin",
+  icon: ShieldCheck,
 };
 
 export const MODULES: ModuleDefinition[] = [
   {
-    key: "marketing",
-    label: "Marketing",
-    description: "Create targeted WhatsApp campaigns and grow your audience.",
-    href: "/marketing",
-    icon: Megaphone,
-    accent: "bg-violet-500",
-    metricLabel: "Campaigns & broadcasts",
+    key: "support",
+    label: "Live Inbox",
+    description: "Reply to customer chats, assign teammates, and insert checkout links.",
+    href: "/inbox",
+    icon: MessageSquareMore,
+    accent: "bg-emerald-600",
+    metricLabel: "open conversations",
     navigation: [
-      { label: "Overview", href: "/marketing" },
-      { label: "Campaigns", href: "/marketing/campaigns", status: "building" },
-      { label: "Broadcasts", href: "/broadcast", status: "live" },
-      { label: "Audience", href: "/contacts", status: "live" },
-      { label: "Templates", href: "/marketing/templates", status: "building" },
-      { label: "Flows", href: "/marketing/flows", status: "building" },
-      { label: "Reports", href: "/marketing/reports", status: "building" },
+      { label: "Overview", href: "/support" },
+      { label: "Live Inbox", href: "/inbox" },
     ],
   },
   {
     key: "commerce",
     label: "Commerce",
-    description: "Manage catalog, orders, payments, and customer purchases.",
-    href: "/commerce",
+    description: "Manage your product catalog, inventory stock, and customer orders.",
+    href: "/products",
     icon: ShoppingBag,
-    accent: "bg-emerald-500",
-    metricLabel: "Orders & catalog",
+    accent: "bg-emerald-700",
+    metricLabel: "orders tracked",
     navigation: [
       { label: "Overview", href: "/commerce" },
-      { label: "Products", href: "/products", status: "live" },
-      { label: "Orders", href: "/orders", status: "live" },
-      { label: "Customers", href: "/contacts", status: "live" },
-      { label: "Inventory", href: "/commerce/inventory", status: "building" },
-      { label: "Coupons", href: "/commerce/coupons", status: "building" },
-      { label: "Payments", href: "/commerce/payments", status: "building" },
-      { label: "Shipping", href: "/commerce/shipping", status: "building" },
-    ],
-  },
-  {
-    key: "support",
-    label: "Customer Support",
-    description: "Resolve customer conversations with one shared team inbox.",
-    href: "/support",
-    icon: MessageSquareMore,
-    accent: "bg-sky-500",
-    metricLabel: "Inbox & tickets",
-    navigation: [
-      { label: "Overview", href: "/support" },
-      { label: "Inbox", href: "/inbox", status: "live" },
-      { label: "Tickets", href: "/support/tickets", status: "building" },
-      { label: "Knowledge Base", href: "/support/knowledge-base", status: "building" },
-      { label: "Quick Replies", href: "/support/quick-replies", status: "building" },
-      { label: "Agents", href: "/team", status: "live" },
-      { label: "Reports", href: "/support/reports", status: "building" },
+      { label: "Products", href: "/products" },
+      { label: "Orders", href: "/orders" },
     ],
   },
   {
     key: "crm",
-    label: "CRM",
-    description: "Turn WhatsApp conversations into lasting customer relationships.",
-    href: "/crm",
+    label: "Contacts CRM",
+    description: "Explore customer profiles, lifetime spend, orders, and chat history.",
+    href: "/contacts",
     icon: UsersRound,
-    accent: "bg-amber-500",
-    metricLabel: "Contacts & deals",
+    accent: "bg-slate-800",
+    metricLabel: "customer contacts",
     navigation: [
       { label: "Overview", href: "/crm" },
-      { label: "Leads", href: "/crm/leads", status: "building" },
-      { label: "Contacts", href: "/contacts", status: "live" },
-      { label: "Companies", href: "/crm/companies", status: "building" },
-      { label: "Deals", href: "/crm/deals", status: "building" },
-      { label: "Pipeline", href: "/crm/pipeline", status: "building" },
-      { label: "Activities", href: "/crm/activities", status: "building" },
+      { label: "Contacts", href: "/contacts" },
+    ],
+  },
+  {
+    key: "marketing",
+    label: "Broadcasts",
+    description: "Launch targeted WhatsApp announcements to opted-in customers.",
+    href: "/broadcast",
+    icon: Megaphone,
+    accent: "bg-amber-600",
+    metricLabel: "outbound reach",
+    navigation: [
+      { label: "Overview", href: "/marketing" },
+      { label: "Broadcasts", href: "/broadcast" },
     ],
   },
   {
     key: "automation",
-    label: "AI Automation",
-    description: "Automate customer journeys, agent handoffs, and operational work.",
+    label: "AI & Rules",
+    description: "Automate welcome flows, keyword rules, and Gemini cart checkout.",
     href: "/automation",
     icon: Bot,
-    accent: "bg-fuchsia-500",
-    metricLabel: "Rules & AI assistant",
-    navigation: [
-      { label: "Overview", href: "/automation" },
-      { label: "Workflow Builder", href: "/automation/workflows", status: "building" },
-      { label: "Triggers", href: "/automation/triggers", status: "building" },
-      { label: "Actions", href: "/automation/actions", status: "building" },
-      { label: "Integrations", href: "/automation/integrations", status: "building" },
-      { label: "Execution Logs", href: "/automation/logs", status: "building" },
-    ],
+    accent: "bg-indigo-600",
+    metricLabel: "active rules",
+    navigation: [{ label: "Automation Rules", href: "/automation" }],
   },
   {
     key: "analytics",
     label: "Analytics",
-    description: "Understand revenue, engagement, and customer growth.",
+    description: "Track 30-day revenue, paid conversions, and top-selling items.",
     href: "/analytics",
     icon: BarChart3,
-    accent: "bg-indigo-500",
-    metricLabel: "Revenue & insights",
-    navigation: [
-      { label: "Overview", href: "/analytics", status: "live" },
-      { label: "Revenue", href: "/analytics/revenue", status: "building" },
-      { label: "Campaigns", href: "/analytics/campaigns", status: "building" },
-      { label: "Funnels", href: "/analytics/funnels", status: "building" },
-      { label: "Retention", href: "/analytics/retention", status: "building" },
-      { label: "Reports", href: "/analytics/reports", status: "building" },
-    ],
+    accent: "bg-sky-600",
+    metricLabel: "paid orders tracked",
+    navigation: [{ label: "Overview", href: "/analytics" }],
   },
   {
     key: "settings",
     label: "Settings",
-    description: "Control your workspace, team, billing, and integrations.",
+    description: "Configure WhatsApp verification, Razorpay/UPI keys, and team access.",
     href: "/settings",
-    icon: Settings2,
-    accent: "bg-slate-500",
-    metricLabel: "Workspace configuration",
+    icon: Settings,
+    accent: "bg-slate-700",
+    metricLabel: "workspace settings",
     navigation: [
-      { label: "Workspace", href: "/settings", status: "live" },
-      { label: "Team", href: "/team", status: "live" },
-      { label: "Billing", href: "/billing", status: "live" },
-      { label: "Roles & permissions", href: "/settings/roles", status: "building" },
-      { label: "API & webhooks", href: "/settings/developer", status: "building" },
-      { label: "Security", href: "/settings/security", status: "building" },
+      { label: "Workspace", href: "/settings" },
+      { label: "Team", href: "/team" },
+      { label: "Billing", href: "/billing" },
     ],
   },
 ];
 
-export const HOME_NAV = { label: "Home", href: "/dashboard", icon: LayoutDashboard };
-
-const LEGACY_ROUTE_MODULES: Array<[string, ModuleKey]> = [
-  ["/broadcast", "marketing"],
-  ["/products", "commerce"],
-  ["/orders", "commerce"],
-  ["/inbox", "support"],
-  ["/contacts", "crm"],
-  ["/team", "settings"],
-  ["/billing", "settings"],
-];
-
-export function getModuleByKey(key: string) {
-  return MODULES.find((module) => module.key === key);
+export function canAccessNavItem(item: NavItem, orgRole: OrgRole): boolean {
+  if (!item.roles) return true;
+  return item.roles.includes(orgRole);
 }
 
-export function getActiveModule(pathname: string) {
-  const moduleRoute = MODULES.find(
-    (module) => pathname === module.href || pathname.startsWith(`${module.href}/`),
+export function canSeeAdminNav(userRole?: UserRole): boolean {
+  return userRole === "ADMIN";
+}
+
+export function getModuleByKey(key: string): ModuleDefinition | undefined {
+  return MODULES.find((m) => m.key === key);
+}
+
+export function getBreadcrumbs(pathname: string): string[] {
+  if (!pathname || pathname === "/dashboard") return ["Home"];
+  if (pathname === "/admin") return ["Admin Console"];
+  if (pathname === "/admin/settings") return ["Admin Console", "Platform Settings"];
+
+  for (const section of SIDEBAR_SECTIONS) {
+    for (const item of section.items) {
+      if (pathname === item.href || pathname.startsWith(`${item.href}/`)) {
+        return section.title === "Workspace" && item.href === "/dashboard"
+          ? ["Home"]
+          : [section.title, item.label];
+      }
+    }
+  }
+
+  const mod = MODULES.find((m) =>
+    m.navigation.some((n) => pathname === n.href || pathname.startsWith(`${n.href}/`)),
   );
+  if (mod) return [mod.label];
 
-  if (moduleRoute) return moduleRoute;
-
-  const legacyRoute = LEGACY_ROUTE_MODULES.find(([href]) =>
-    pathname === href || pathname.startsWith(`${href}/`),
-  );
-
-  return legacyRoute ? getModuleByKey(legacyRoute[1]) : undefined;
+  return ["Workspace"];
 }
-
-export function getBreadcrumbs(pathname: string) {
-  if (pathname === "/dashboard") return ["Home"];
-
-  const module = getActiveModule(pathname);
-  if (!module) return ["Home"];
-
-  const item = module.navigation.find((nav) => nav.href === pathname);
-  return item && item.label !== "Overview"
-    ? [module.label, item.label]
-    : [module.label];
-}
-
-export const MODULE_FEATURE_ICONS = {
-  campaigns: Megaphone,
-  inventory: Boxes,
-  tickets: FileText,
-  companies: Building2,
-  leads: ContactRound,
-  workflows: Workflow,
-  reports: BarChart3,
-  default: Package,
-};

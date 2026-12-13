@@ -1,33 +1,39 @@
 import { NextResponse } from "next/server";
+import { AutoAction, AutoTrigger, MatchMode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getRequiredOrgId, requireRole } from "@/lib/auth-utils";
+import { requireApiContext } from "@/lib/auth-utils";
 
-export async function GET(request: Request) {
+const VALID_TRIGGERS = new Set<AutoTrigger>(Object.values(AutoTrigger));
+const VALID_MATCH_MODES = new Set<MatchMode>(Object.values(MatchMode));
+const VALID_ACTIONS = new Set<AutoAction>(Object.values(AutoAction));
+
+export async function GET() {
+  const auth = await requireApiContext({ requireOrg: true });
+  if (!auth.ok) return auth.response;
+
   try {
-    const orgId = await getRequiredOrgId();
-
     const rules = await prisma.automationRule.findMany({
-      where: { orgId },
+      where: { orgId: auth.org.id },
       orderBy: { priority: "asc" },
-      include: { tag: true }
+      include: { tag: true },
     });
 
     return NextResponse.json({ success: true, data: rules });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[GET /api/automation]", error);
     return NextResponse.json(
-      { success: false, error: error.message },
-      { status: 500 }
+      { success: false, error: "Failed to fetch automation rules." },
+      { status: 500 },
     );
   }
 }
 
 export async function POST(request: Request) {
-  try {
-    const orgId = await getRequiredOrgId();
-    await requireRole("OWNER", "ADMIN");
+  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN"] });
+  if (!auth.ok) return auth.response;
 
-    const body = await request.json();
+  try {
+    const body = (await request.json()) as Record<string, unknown>;
     const {
       name,
       trigger,
@@ -37,69 +43,107 @@ export async function POST(request: Request) {
       responseText,
       tagId,
       priority,
-      isActive
+      isActive,
     } = body;
+
+    if (typeof name !== "string" || !name.trim()) {
+      return NextResponse.json({ success: false, error: "Rule name is required." }, { status: 400 });
+    }
+    if (typeof trigger !== "string" || !VALID_TRIGGERS.has(trigger as AutoTrigger)) {
+      return NextResponse.json({ success: false, error: "Invalid rule trigger." }, { status: 400 });
+    }
+    if (typeof action !== "string" || !VALID_ACTIONS.has(action as AutoAction)) {
+      return NextResponse.json({ success: false, error: "Invalid rule action." }, { status: 400 });
+    }
+
+    const parsedMatchMode: MatchMode =
+      typeof matchMode === "string" && VALID_MATCH_MODES.has(matchMode as MatchMode)
+        ? (matchMode as MatchMode)
+        : "EXACT";
+
+    const normalizedKeywords = Array.isArray(keywords)
+      ? keywords.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())
+      : [];
+
+    let validTagId: string | null = null;
+    if (typeof tagId === "string" && tagId.trim()) {
+      const tag = await prisma.tag.findFirst({
+        where: { id: tagId.trim(), orgId: auth.org.id },
+        select: { id: true },
+      });
+      if (!tag) {
+        return NextResponse.json({ success: false, error: "Selected tag not found." }, { status: 400 });
+      }
+      validTagId = tag.id;
+    }
 
     const rule = await prisma.automationRule.create({
       data: {
-        orgId,
-        name,
-        trigger,
-        keywords: keywords || [],
-        matchMode,
-        action,
-        responseText: responseText || null,
-        tagId: tagId || null,
-        priority: priority ?? 0,
-        isActive: isActive ?? true
+        orgId: auth.org.id,
+        name: name.trim(),
+        trigger: trigger as AutoTrigger,
+        keywords: normalizedKeywords,
+        matchMode: parsedMatchMode,
+        action: action as AutoAction,
+        responseText: typeof responseText === "string" && responseText.trim() ? responseText.trim() : null,
+        tagId: validTagId,
+        priority: typeof priority === "number" && Number.isFinite(priority) ? Math.trunc(priority) : 0,
+        isActive: typeof isActive === "boolean" ? isActive : true,
       },
-      include: { tag: true }
+      include: { tag: true },
     });
 
     return NextResponse.json({ success: true, data: rule });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[POST /api/automation]", error);
     return NextResponse.json(
-      { success: false, error: error.message },
-      { status: 500 }
+      { success: false, error: "Failed to create automation rule." },
+      { status: 500 },
     );
   }
 }
 
 export async function PATCH(request: Request) {
+  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN"] });
+  if (!auth.ok) return auth.response;
+
   try {
-    const orgId = await getRequiredOrgId();
-    await requireRole("OWNER", "ADMIN");
+    const body = (await request.json()) as { updates?: unknown };
+    const { updates } = body;
 
-    // For bulk reordering
-    const body = await request.json();
-    const { updates } = body; // Array of { id, priority }
-
-    if (Array.isArray(updates)) {
-      // Execute in transaction
-      await prisma.$transaction(
-        updates.map((update: any) =>
-          prisma.automationRule.update({
-            where: { id: update.id, orgId },
-            data: { priority: update.priority }
-          })
-        )
-      );
-      
-      const rules = await prisma.automationRule.findMany({
-        where: { orgId },
-        orderBy: { priority: "asc" },
-        include: { tag: true }
-      });
-      return NextResponse.json({ success: true, data: rules });
+    if (!Array.isArray(updates)) {
+      return NextResponse.json({ success: false, error: "Invalid payload" }, { status: 400 });
     }
 
-    return NextResponse.json({ success: false, error: "Invalid payload" }, { status: 400 });
-  } catch (error: any) {
+    const validUpdates = updates.filter(
+      (u): u is { id: string; priority: number } =>
+        Boolean(u) &&
+        typeof u === "object" &&
+        typeof (u as { id?: unknown }).id === "string" &&
+        typeof (u as { priority?: unknown }).priority === "number" &&
+        Number.isFinite((u as { priority: number }).priority),
+    );
+
+    await prisma.$transaction(
+      validUpdates.map((update) =>
+        prisma.automationRule.updateMany({
+          where: { id: update.id, orgId: auth.org.id },
+          data: { priority: Math.trunc(update.priority) },
+        }),
+      ),
+    );
+
+    const rules = await prisma.automationRule.findMany({
+      where: { orgId: auth.org.id },
+      orderBy: { priority: "asc" },
+      include: { tag: true },
+    });
+    return NextResponse.json({ success: true, data: rules });
+  } catch (error: unknown) {
     console.error("[PATCH /api/automation]", error);
     return NextResponse.json(
-      { success: false, error: error.message },
-      { status: 500 }
+      { success: false, error: "Failed to reorder rules." },
+      { status: 500 },
     );
   }
 }

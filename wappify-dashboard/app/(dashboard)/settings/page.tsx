@@ -1,17 +1,12 @@
-import { prisma } from "@/lib/prisma";
 import type { Metadata } from "next";
 import SettingsForm from "@/components/settings/SettingsForm";
 import { Settings } from "lucide-react";
 import { getRequiredOrg } from "@/lib/auth-utils";
-import { redirect } from "next/navigation";
+import { maskSecret } from "@/lib/crypto";
 
 export const metadata: Metadata = {
   title: "Settings",
 };
-
-// ─────────────────────────────────────────────
-// Types
-// ─────────────────────────────────────────────
 
 export type MerchantSettings = {
   id: string;
@@ -23,19 +18,29 @@ export type MerchantSettings = {
   razorpayKeySecret: string | null;
   upiId: string | null;
   aiContext: string | null;
-  businessHoursSchedule: any | null;
+  businessHoursSchedule: unknown | null;
 };
-
-// ─────────────────────────────────────────────
-// Page
-// ─────────────────────────────────────────────
 
 export default async function SettingsPage() {
   const org = await getRequiredOrg();
 
+  const safeMerchant: MerchantSettings = {
+    id: org.id,
+    name: org.name,
+    whatsappNumber: org.whatsappNumber,
+    storeCode: org.storeCode,
+    whatsappConnected: org.whatsappConnected,
+    razorpayKeyId: org.razorpayKeyId,
+    razorpayKeySecret: maskSecret(org.razorpayKeySecret),
+    upiId: org.upiId,
+    aiContext: org.aiContext,
+    businessHoursSchedule: org.businessHoursSchedule,
+  };
+
+  const platformWhatsAppNumber = process.env.TWILIO_WHATSAPP_NUMBER || "";
+
   return (
     <div className="space-y-6 max-w-3xl">
-      {/* ── Page Header ────────────────────── */}
       <div className="flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
           <Settings className="h-5 w-5 text-primary" />
@@ -48,8 +53,10 @@ export default async function SettingsPage() {
         </div>
       </div>
 
-      {/* ── Settings Form ───────────────────── */}
-      <SettingsForm merchant={org} />
+      <SettingsForm
+        merchant={safeMerchant}
+        platformWhatsAppNumber={platformWhatsAppNumber}
+      />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getAuthContext } from "@/lib/auth-utils";
+import { requireApiContext } from "@/lib/auth-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -14,12 +14,9 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const context = await getAuthContext();
-  const orgId = context?.org?.id;
-
-  if (!orgId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN"] });
+  if (!auth.ok) return auth.response;
+  const orgId = auth.org.id;
 
   try {
     const { id } = await params;
@@ -143,12 +140,9 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const context = await getAuthContext();
-  const orgId = context?.org?.id;
-
-  if (!orgId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN"] });
+  if (!auth.ok) return auth.response;
+  const orgId = auth.org.id;
 
   try {
     const { id } = await params;

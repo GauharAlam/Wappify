@@ -1,42 +1,20 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { PLAN_CONFIG } from "@/lib/razorpay-billing";
-import { getAuthContext } from "@/lib/auth-utils";
+import { requireApiContext } from "@/lib/auth-utils";
 
 export const dynamic = "force-dynamic";
 
+export async function GET() {
+  const auth = await requireApiContext({ requireOrg: true });
+  if (!auth.ok) return auth.response;
 
-// ─────────────────────────────────────────────
-// GET /api/billing/status
-// Returns the current subscription status
-// for the authenticated merchant.
-// ─────────────────────────────────────────────
-
-export async function GET(req: NextRequest) {
   try {
-    const context = await getAuthContext();
+    const [sub, settings] = await Promise.all([
+      prisma.subscription.findUnique({ where: { orgId: auth.org.id } }),
+      prisma.platformSettings.findUnique({ where: { id: "global" } }),
+    ]);
 
-    if (!context?.appUser?.id) {
-      return NextResponse.json(
-        { success: false, message: "Unauthorized" },
-        { status: 401 }
-      );
-    }
-
-    const org = context.org;
-
-    if (!org) {
-      return NextResponse.json(
-        { success: false, message: "No organization found." },
-        { status: 404 }
-      );
-    }
-
-    const sub = await prisma.subscription.findUnique({
-      where: { orgId: org.id },
-    });
-
-    const settings = await prisma.platformSettings.findUnique({ where: { id: "global" } });
     const adminUpiId = settings?.adminUpiId || null;
 
     if (!sub) {
@@ -53,7 +31,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       hasSubscription: true,
-      adminUpiId: settings?.adminUpiId || null,
+      adminUpiId,
       subscription: {
         id: sub.id,
         planTier: sub.planTier,
@@ -67,14 +45,12 @@ export async function GET(req: NextRequest) {
         createdAt: sub.createdAt,
       },
     });
-  } catch (error: any) {
-    console.error("[BILLING API] Error fetching status:", error?.message);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Failed to fetch billing status";
+    console.error("[BILLING API] Error fetching status:", message);
     return NextResponse.json(
-      {
-        success: false,
-        message: error?.message || "Failed to fetch billing status",
-      },
-      { status: 500 }
+      { success: false, message },
+      { status: 500 },
     );
   }
 }

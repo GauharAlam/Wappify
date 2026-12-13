@@ -13,7 +13,7 @@ export function SkipOnboardingButton() {
     setLoading(true);
     try {
       const res = await fetch("/api/onboarding/skip", { method: "POST" });
-      const data = await res.json();
+      const data = (await res.json()) as { success?: boolean; redirect?: string };
       if (data.success && data.redirect) {
         router.push(data.redirect);
         router.refresh();
@@ -35,7 +35,7 @@ export function SkipOnboardingButton() {
       variant="ghost"
       onClick={handleSkip}
       disabled={loading}
-      className="text-neutral-500 hover:text-neutral-900"
+      className="text-muted-foreground hover:text-foreground"
     >
       {loading ? (
         <>

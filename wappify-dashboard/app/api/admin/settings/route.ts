@@ -22,7 +22,7 @@ export async function GET() {
     });
 
     return NextResponse.json({ success: true, settings: settings || { adminUpiId: null } });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[API /admin/settings GET] Error:", error);
     return NextResponse.json({ error: "Failed to fetch settings" }, { status: 500 });
   }
@@ -45,7 +45,7 @@ export async function PATCH(req: Request) {
     });
 
     return NextResponse.json({ success: true, settings: updated });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[API /admin/settings PATCH] Error:", error);
     return NextResponse.json({ error: "Failed to update settings" }, { status: 500 });
   }

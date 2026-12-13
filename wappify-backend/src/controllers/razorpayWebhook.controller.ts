@@ -1,15 +1,8 @@
 import crypto from "crypto";
 import { Request, Response } from "express";
-import { markOrderAsPaid } from "../services/order.service";
+import { cancelOrderByPaymentLink, markOrderAsPaid } from "../services/order.service";
 import { sendTextMessage } from "../services/whatsapp.service";
-import { logMessage } from "../services/messageRouter.service";
-
-// ─────────────────────────────────────────────
-// Signature Verification
-// Razorpay signs every webhook payload with HMAC SHA256
-// using your Webhook Secret from the Razorpay Dashboard.
-// The raw Buffer body MUST be used here — not parsed JSON.
-// ─────────────────────────────────────────────
+import { logMessage } from "../services/chatLog.service";
 
 const verifyRazorpaySignature = (rawBody: Buffer, signature: string): boolean => {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
@@ -24,7 +17,7 @@ const verifyRazorpaySignature = (rawBody: Buffer, signature: string): boolean =>
   }
 
   if (!signature) {
-    console.warn("[RAZORPAY WEBHOOK] ❌ No X-Razorpay-Signature header present in request");
+    console.warn("[RAZORPAY WEBHOOK] No X-Razorpay-Signature header present in request");
     return false;
   }
 
@@ -35,97 +28,72 @@ const verifyRazorpaySignature = (rawBody: Buffer, signature: string): boolean =>
 
   const expectedBuffer = Buffer.from(expectedSignature);
   const receivedBuffer = Buffer.from(signature);
-  const isValid = expectedBuffer.length === receivedBuffer.length && crypto.timingSafeEqual(expectedBuffer, receivedBuffer);
-
-  if (!isValid) {
-    console.warn("[RAZORPAY WEBHOOK] ❌ Signature mismatch — possible spoofed request");
-  }
-
-  return isValid;
+  return (
+    expectedBuffer.length === receivedBuffer.length &&
+    crypto.timingSafeEqual(expectedBuffer, receivedBuffer)
+  );
 };
-
-// ─────────────────────────────────────────────
-// POST /api/webhooks/razorpay
-// ─────────────────────────────────────────────
 
 export const receiveRazorpayWebhook = async (
   req: Request,
-  res: Response
+  res: Response,
 ): Promise<void> => {
   const signature = req.header("x-razorpay-signature") || "";
   const rawBody = req.body as Buffer;
 
-  // ── Step 1: Verify signature ──────────────────────────────
   if (!verifyRazorpaySignature(rawBody, signature)) {
     res.status(400).json({ success: false, message: "Invalid webhook signature" });
     return;
   }
 
-  // ── Step 2: Parse raw body to JSON ────────────────────────
   let event: any;
   try {
     event = JSON.parse(rawBody.toString("utf-8"));
   } catch (parseError) {
-    console.error("[RAZORPAY WEBHOOK] ❌ Failed to parse raw body as JSON:", parseError);
+    console.error("[RAZORPAY WEBHOOK] Failed to parse raw body as JSON:", parseError);
     res.status(400).json({ success: false, message: "Invalid JSON body" });
     return;
   }
 
   console.log(`[RAZORPAY WEBHOOK] Received ${event?.event || "unknown"}.`);
 
-  // ── Step 3: Acknowledge immediately (200) ─────────────────
-  // Razorpay will retry for up to 24 hours if it doesn't get a 200.
-  // Always respond before doing any async DB/API work.
-  res.status(200).json({ success: true, message: "Webhook received" });
-
-  // ── Step 4: Handle event types ────────────────────────────
   try {
     switch (event?.event) {
-      // ── payment_link.paid ────────────────────────────────
       case "payment_link.paid": {
-        console.log("[RAZORPAY WEBHOOK] Handling: payment_link.paid");
-
         const paymentLinkEntity = event?.payload?.payment_link?.entity;
         const paymentEntity = event?.payload?.payment?.entity;
 
         const razorpayPaymentLinkId: string = paymentLinkEntity?.id || "";
         const razorpayPaymentId: string = paymentEntity?.id || "";
-        const amountPaidPaise: number = paymentEntity?.amount ?? 0;
+        const amountPaidPaise: number | undefined =
+          typeof paymentEntity?.amount === "number" ? paymentEntity.amount : undefined;
         const currency: string = paymentEntity?.currency || "INR";
         const method: string = paymentEntity?.method || "N/A";
 
         if (!razorpayPaymentLinkId || !razorpayPaymentId) {
-          console.warn(
-            "[RAZORPAY WEBHOOK] Missing payment link ID or payment ID — cannot process"
-          );
-          break;
+          console.warn("[RAZORPAY WEBHOOK] Missing payment link ID or payment ID");
+          res.status(200).json({ success: true, message: "Ignored incomplete payload" });
+          return;
         }
 
-        // Update order status to PAID in DB
         const updatedOrder = await markOrderAsPaid(
           razorpayPaymentLinkId,
-          razorpayPaymentId
+          razorpayPaymentId,
+          amountPaidPaise,
         );
 
         if (!updatedOrder) {
-          console.warn(
-          "[RAZORPAY WEBHOOK] No matching order found for a payment link."
-          );
-          break;
+          res.status(200).json({ success: true, message: "Order already processed or not found" });
+          return;
         }
 
-        console.log(
-          `[RAZORPAY WEBHOOK] ✅ Order ${updatedOrder.id} successfully marked as PAID`
-        );
-
-        // Build order summary for WhatsApp confirmation
         const contactWaId = updatedOrder.contact.waId;
         const contactName = updatedOrder.contact.name || "";
 
         const itemSummary = updatedOrder.items
           .map(
-            (item: any) =>
-              `  • ${item.quantity}x ${item.product.name} — ₹${Number(item.priceAtTime) * item.quantity}`
+            (item) =>
+              `  • ${item.quantity}x ${item.product.name} — ₹${Number(item.priceAtTime) * item.quantity}`,
           )
           .join("\n");
 
@@ -150,54 +118,55 @@ export const receiveRazorpayWebhook = async (
           `Koi sawaal ho toh yahan message karein — hum hamesha available hain. 😊`,
         ].join("\n");
 
-        await logMessage(updatedOrder.orgId, contactWaId, "bot", confirmationMessage, contactName);
-        await sendTextMessage(updatedOrder.orgId, contactWaId, confirmationMessage);
+        // DB state is committed above; acknowledge 200 even if outbound notification fails.
+        try {
+          await sendTextMessage(updatedOrder.orgId, contactWaId, confirmationMessage);
+          await logMessage(
+            updatedOrder.orgId,
+            contactWaId,
+            "bot",
+            confirmationMessage,
+            contactName || undefined,
+          );
+        } catch (notifyErr) {
+          console.error(
+            "[RAZORPAY WEBHOOK] Order marked PAID, but WhatsApp confirmation failed:",
+            notifyErr,
+          );
+        }
 
-        console.log(
-          "[RAZORPAY WEBHOOK] Payment confirmation sent and logged."
-        );
-        break;
+        res.status(200).json({ success: true, message: "Payment confirmed" });
+        return;
       }
 
-      // ── payment_link.cancelled ────────────────────────────
-      case "payment_link.cancelled": {
-        console.log("[RAZORPAY WEBHOOK] Handling: payment_link.cancelled");
-        const linkId: string =
-          event?.payload?.payment_link?.entity?.id || "unknown";
-        console.log(`[RAZORPAY WEBHOOK] Payment link ${linkId} was cancelled`);
-        // TODO: Update order status to CANCELLED in a future step
-        break;
+      case "payment_link.cancelled":
+      case "payment_link.expired": {
+        const linkId: string = event?.payload?.payment_link?.entity?.id || "";
+        if (linkId) {
+          await cancelOrderByPaymentLink(linkId);
+        }
+        res.status(200).json({ success: true, message: "Webhook processed" });
+        return;
       }
 
-      // ── payment.failed ────────────────────────────────────
       case "payment.failed": {
-        console.warn("[RAZORPAY WEBHOOK] Handling: payment.failed");
-        const failedPaymentId: string =
-          event?.payload?.payment?.entity?.id || "unknown";
+        const failedPaymentId: string = event?.payload?.payment?.entity?.id || "unknown";
         const errorDescription: string =
           event?.payload?.payment?.entity?.error_description || "Unknown error";
-        console.warn(
-          `[RAZORPAY WEBHOOK] Payment ${failedPaymentId} failed: ${errorDescription}`
-        );
-        // TODO: Notify contact of failure via WhatsApp in a future step
-        break;
+        console.warn(`[RAZORPAY WEBHOOK] Payment ${failedPaymentId} failed: ${errorDescription}`);
+        res.status(200).json({ success: true, message: "Webhook processed" });
+        return;
       }
 
-      // ── Unhandled event types ─────────────────────────────
       default: {
-        console.log(
-          `[RAZORPAY WEBHOOK] Unhandled event type: "${event?.event}" — logged and ignored`
-        );
-        break;
+        res.status(200).json({ success: true, message: "Unhandled event ignored" });
+        return;
       }
     }
-  } catch (processingError: any) {
-    // We've already sent 200 to Razorpay, so we just log here.
-    // Razorpay will NOT retry since it got a 200.
-    console.error(
-      "[RAZORPAY WEBHOOK] ❌ Error while processing event after acknowledgement:"
-    );
-    console.error("[RAZORPAY WEBHOOK] Message:", processingError?.message || "Unknown error");
-    console.error("[RAZORPAY WEBHOOK] Stack  :", processingError?.stack || "No stack");
+  } catch (processingError) {
+    console.error("[RAZORPAY WEBHOOK] Error processing event:", processingError);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, message: "Webhook processing failed" });
+    }
   }
 };

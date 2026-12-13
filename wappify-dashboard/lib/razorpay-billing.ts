@@ -104,6 +104,13 @@ export interface RazorpaySubscription {
 // Create Subscription
 // ─────────────────────────────────────────────
 
+function extractBillingError(error: unknown): unknown {
+  if (axios.isAxiosError(error)) {
+    return error.response?.data || error.message;
+  }
+  return error instanceof Error ? error.message : error;
+}
+
 export const createSubscription = async (params: {
   planTier: "STARTER" | "PRO";
   merchantEmail: string;
@@ -147,8 +154,8 @@ export const createSubscription = async (params: {
     console.log("[BILLING] Status     :", sub.status);
 
     return sub;
-  } catch (error: any) {
-    const errData = error?.response?.data || error?.message || error;
+  } catch (error: unknown) {
+    const errData = extractBillingError(error);
     console.error(
       "[BILLING ERROR] Failed to create subscription:",
       JSON.stringify(errData, null, 2)
@@ -184,8 +191,8 @@ export const cancelSubscription = async (
 
     console.log("[BILLING] ✅ Subscription cancelled:", response.data.status);
     return response.data;
-  } catch (error: any) {
-    const errData = error?.response?.data || error?.message || error;
+  } catch (error: unknown) {
+    const errData = extractBillingError(error);
     console.error(
       "[BILLING ERROR] Failed to cancel subscription:",
       JSON.stringify(errData, null, 2)
@@ -214,8 +221,8 @@ export const fetchSubscription = async (
     );
 
     return response.data;
-  } catch (error: any) {
-    const errData = error?.response?.data || error?.message || error;
+  } catch (error: unknown) {
+    const errData = extractBillingError(error);
     console.error(
       "[BILLING ERROR] Failed to fetch subscription:",
       JSON.stringify(errData, null, 2)

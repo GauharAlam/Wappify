@@ -50,8 +50,8 @@ export function OnboardingForm({ templateId, defaultAiContext }: OnboardingFormP
       router.push(data.redirect || "/inbox");
       router.refresh();
       
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to setup your store.");
       setIsLoading(false);
     }
   };

@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Sparkles } from "lucide-react";
@@ -17,17 +18,19 @@ export default async function OnboardingPage() {
     redirect("/login");
   }
 
-  // If they are fully onboarded, send to inbox
   if (context.org?.onboardingCompleted) {
     redirect("/inbox");
   }
 
   return (
-    <main className="min-h-screen bg-neutral-50/50">
+    <main className="min-h-screen bg-background">
       <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-6 py-8">
         <div className="mb-12 flex items-center justify-between gap-4">
-          <Link href="/" className="flex items-center gap-3 font-bold tracking-tight text-neutral-900 text-xl">
-            <img src="/logo.svg" alt="Wappify" className="h-8 w-8 rounded-lg" />
+          <Link
+            href="/"
+            className="flex items-center gap-2.5 font-display text-xl font-bold tracking-tight text-foreground"
+          >
+            <Image src="/logo.svg" alt="Wappify" width={32} height={32} className="h-8 w-8 rounded-lg" />
             Wappify
           </Link>
           <SkipOnboardingButton />
@@ -37,16 +40,21 @@ export default async function OnboardingPage() {
           <div className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
             <Sparkles className="h-7 w-7" />
           </div>
-          <p className="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-primary">Step 1 of 2</p>
-          <h1 className="text-4xl font-extrabold tracking-tight text-neutral-900 sm:text-5xl">
+          <p className="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-primary">
+            Step 1 of 2
+          </p>
+          <h1 className="font-display text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
             How will you use Wappify?
           </h1>
-          <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-neutral-500">
-            Choose a use case below. We&apos;ll automatically set up your workflows, tags, and AI personality. <strong className="text-neutral-900 font-medium">You can customize everything later.</strong>
+          <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-muted-foreground">
+            Choose a store blueprint below. We&apos;ll configure your workflows, customer tags, and Gemini AI instructions.{" "}
+            <strong className="font-medium text-foreground">
+              You can customize everything later.
+            </strong>
           </p>
         </section>
 
-        <section className="grid gap-6 pb-20 sm:grid-cols-2 lg:grid-cols-3 mt-8 animate-in fade-in slide-in-from-bottom-8 duration-700 delay-150 fill-mode-both">
+        <section className="mt-8 grid gap-6 pb-20 sm:grid-cols-2 lg:grid-cols-3 animate-in fade-in slide-in-from-bottom-8 duration-700 delay-150 fill-mode-both">
           {ONBOARDING_TEMPLATES.map((template) => (
             <Link key={template.id} href={`/onboarding/${template.id}`} className="block h-full">
               <TemplateCard template={template} />

@@ -1,26 +1,24 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { startOfDay, subDays } from "date-fns";
-import { getAuthContext } from "@/lib/auth-utils";
+import { requireApiContext } from "@/lib/auth-utils";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  const context = await getAuthContext();
-  const orgId = context?.org?.id;
+const REVENUE_STATUSES = ["PAID", "SHIPPED", "DELIVERED"] as const;
 
-  if (!orgId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+export async function GET() {
+  const auth = await requireApiContext({ requireOrg: true });
+  if (!auth.ok) return auth.response;
+
+  const orgId = auth.org.id;
 
   try {
-
-    // ── 1. Revenue & Orders Over Last 30 Days ─────
     const thirtyDaysAgo = startOfDay(subDays(new Date(), 29));
-    
+
     const ordersInPeriod = await prisma.order.findMany({
       where: {
-        ...(orgId ? { orgId } : {}),
+        orgId,
         createdAt: { gte: thirtyDaysAgo },
       },
       select: {
@@ -31,15 +29,14 @@ export async function GET() {
       orderBy: { createdAt: "asc" },
     });
 
-    // Group by day for charts
     const dailyStats: Record<string, { revenue: number; orders: number }> = {};
     for (let i = 0; i < 30; i++) {
-      const dateStr = startOfDay(subDays(new Date(), i)).toISOString().split('T')[0];
+      const dateStr = startOfDay(subDays(new Date(), i)).toISOString().split("T")[0];
       dailyStats[dateStr] = { revenue: 0, orders: 0 };
     }
 
     ordersInPeriod.forEach((order) => {
-      const dateStr = order.createdAt.toISOString().split('T')[0];
+      const dateStr = order.createdAt.toISOString().split("T")[0];
       if (dailyStats[dateStr]) {
         if (order.status === "PAID" || order.status === "SHIPPED" || order.status === "DELIVERED") {
           dailyStats[dateStr].revenue += Number(order.totalAmount);
@@ -52,10 +49,9 @@ export async function GET() {
       .map(([date, data]) => ({ date, ...data }))
       .sort((a, b) => a.date.localeCompare(b.date));
 
-    // ── 2. Orders by Status ─────────────────────
     const statusCounts = await prisma.order.groupBy({
-      by: ['status'],
-      where: orgId ? { orgId } : {},
+      by: ["status"],
+      where: { orgId },
       _count: { id: true },
     });
 
@@ -64,39 +60,42 @@ export async function GET() {
       count: s._count.id,
     }));
 
-    // ── 3. Top Products ────────────────────────
-    const topProductsRaw = await prisma.orderItem.groupBy({
-      by: ['productId'],
-      where: orgId ? { order: { orgId } } : {},
-      _sum: { quantity: true },
-      orderBy: { _sum: { quantity: 'desc' } },
-      take: 5,
+    const paidOrderItems = await prisma.orderItem.findMany({
+      where: {
+        order: {
+          orgId,
+          status: { in: [...REVENUE_STATUSES] },
+        },
+      },
+      select: {
+        productId: true,
+        quantity: true,
+        priceAtTime: true,
+        product: { select: { name: true } },
+      },
     });
 
-    const topProducts = await (async () => {
-      const productIds = topProductsRaw.map((tp) => tp.productId);
-      const products = await prisma.product.findMany({
-        where: { id: { in: productIds } },
-        select: { id: true, name: true, price: true },
-      });
-      const productMap = new Map(products.map((p) => [p.id, p]));
+    const productTotals = new Map<string, { name: string; quantity: number; revenue: number }>();
+    for (const item of paidOrderItems) {
+      const current = productTotals.get(item.productId) ?? {
+        name: item.product.name,
+        quantity: 0,
+        revenue: 0,
+      };
+      current.quantity += item.quantity;
+      current.revenue += item.quantity * Number(item.priceAtTime);
+      productTotals.set(item.productId, current);
+    }
 
-      return topProductsRaw.map((tp) => {
-        const product = productMap.get(tp.productId);
-        return {
-          name: product?.name || "Unknown Product",
-          quantity: tp._sum.quantity || 0,
-          revenue: (tp._sum.quantity || 0) * Number(product?.price || 0),
-        };
-      });
-    })();
+    const topProducts = Array.from(productTotals.values())
+      .sort((a, b) => b.quantity - a.quantity)
+      .slice(0, 5);
 
-    // ── 4. Summary Stats ───────────────────────
     const [totalRevenueResult, totalCustomers, paidOrdersCount] = await Promise.all([
       prisma.order.aggregate({
         where: {
-          ...(orgId ? { orgId } : {}),
-          status: { in: ["PAID", "SHIPPED", "DELIVERED"] },
+          orgId,
+          status: { in: [...REVENUE_STATUSES] },
         },
         _sum: { totalAmount: true },
       }),
@@ -105,8 +104,8 @@ export async function GET() {
       }),
       prisma.order.count({
         where: {
-          ...(orgId ? { orgId } : {}),
-          status: "PAID",
+          orgId,
+          status: { in: [...REVENUE_STATUSES] },
         },
       }),
     ]);

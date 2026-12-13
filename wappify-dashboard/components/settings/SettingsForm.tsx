@@ -33,7 +33,19 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import type { MerchantSettings } from "@/app/(dashboard)/settings/page";
-import { Clock, Plus, Trash2 } from "lucide-react";
+import { Clock } from "lucide-react";
+
+interface BusinessHoursDay {
+  start: string;
+  end: string;
+  closed: boolean;
+}
+
+interface BusinessHoursScheduleConfig {
+  enabled: boolean;
+  schedule: Record<string, BusinessHoursDay>;
+  outOfOfficeMessage: string;
+}
 
 // ─────────────────────────────────────────────
 // Types
@@ -41,6 +53,7 @@ import { Clock, Plus, Trash2 } from "lucide-react";
 
 interface SettingsFormProps {
   merchant: MerchantSettings | null;
+  platformWhatsAppNumber?: string;
 }
 
 interface FormState {
@@ -55,7 +68,7 @@ interface FormState {
   // AI
   aiContext: string;
   // Business Hours
-  businessHoursSchedule: any;
+  businessHoursSchedule: BusinessHoursScheduleConfig;
 }
 
 type SectionStatus = "idle" | "saving" | "saved" | "error";
@@ -291,7 +304,7 @@ function CopyButton({ text }: { text: string }) {
 // Main Component
 // ─────────────────────────────────────────────
 
-export default function SettingsForm({ merchant }: SettingsFormProps) {
+export default function SettingsForm({ merchant, platformWhatsAppNumber }: SettingsFormProps) {
   const router = useRouter();
 
   // ── Form state ─────────────────────────────
@@ -302,7 +315,7 @@ export default function SettingsForm({ merchant }: SettingsFormProps) {
     razorpayKeySecret: merchant?.razorpayKeySecret ?? "",
     upiId: merchant?.upiId ?? "",
     aiContext: merchant?.aiContext ?? "",
-    businessHoursSchedule: merchant?.businessHoursSchedule ?? {
+    businessHoursSchedule: (merchant?.businessHoursSchedule as BusinessHoursScheduleConfig | null) ?? {
       enabled: false,
       schedule: {
         mon: { start: "09:00", end: "18:00", closed: false },
@@ -549,10 +562,11 @@ export default function SettingsForm({ merchant }: SettingsFormProps) {
     );
   };
 
-  // Build the shareable WhatsApp link
+  // Build the shareable WhatsApp link targeting the shared platform sender when configured
   const storeCode = merchant?.storeCode || "";
-  const shareableLink = storeCode
-    ? `https://wa.me/${form.whatsappNumber.replace(/\D/g, "")}?text=STORE-${storeCode}`
+  const targetWaNumber = (platformWhatsAppNumber || form.whatsappNumber).replace(/\D/g, "");
+  const shareableLink = storeCode && targetWaNumber
+    ? `https://wa.me/${targetWaNumber}?text=STORE-${storeCode}`
     : "";
 
   // ─────────────────────────────────────────────
@@ -1076,50 +1090,80 @@ Store policies:
             {form.businessHoursSchedule?.enabled && (
               <div className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {["mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((day) => (
+                  {["mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((day) => {
+                    const dayCfg = form.businessHoursSchedule?.schedule?.[day] ?? {
+                      start: "09:00",
+                      end: "18:00",
+                      closed: false,
+                    };
+                    return (
                     <div key={day} className="flex items-center gap-3 border rounded-lg p-3 bg-muted/20">
                       <div className="w-16 font-semibold text-sm uppercase tracking-wider">{day}</div>
                       <div className="flex items-center gap-2 flex-1">
                         <input
                           type="checkbox"
-                          checked={!form.businessHoursSchedule.schedule[day].closed}
+                          checked={!dayCfg.closed}
                           onChange={(e) => {
-                            const newSchedule = { ...form.businessHoursSchedule.schedule };
-                            newSchedule[day].closed = !e.target.checked;
-                            setForm({ ...form, businessHoursSchedule: { ...form.businessHoursSchedule, schedule: newSchedule }});
+                            const prevSched = form.businessHoursSchedule?.schedule ?? {};
+                            setForm({
+                              ...form,
+                              businessHoursSchedule: {
+                                ...form.businessHoursSchedule,
+                                schedule: {
+                                  ...prevSched,
+                                  [day]: { ...dayCfg, closed: !e.target.checked },
+                                },
+                              },
+                            });
                           }}
                           className="h-4 w-4"
                         />
                         <span className="text-xs">Open</span>
                       </div>
                       
-                      {!form.businessHoursSchedule.schedule[day].closed && (
+                      {!dayCfg.closed && (
                         <div className="flex items-center gap-2">
                           <Input
                             type="time"
-                            value={form.businessHoursSchedule.schedule[day].start}
+                            value={dayCfg.start || "09:00"}
                             onChange={(e) => {
-                              const newSchedule = { ...form.businessHoursSchedule.schedule };
-                              newSchedule[day].start = e.target.value;
-                              setForm({ ...form, businessHoursSchedule: { ...form.businessHoursSchedule, schedule: newSchedule }});
+                              const prevSched = form.businessHoursSchedule?.schedule ?? {};
+                              setForm({
+                                ...form,
+                                businessHoursSchedule: {
+                                  ...form.businessHoursSchedule,
+                                  schedule: {
+                                    ...prevSched,
+                                    [day]: { ...dayCfg, start: e.target.value },
+                                  },
+                                },
+                              });
                             }}
                             className="h-8 text-xs w-24"
                           />
                           <span className="text-xs text-muted-foreground">to</span>
                           <Input
                             type="time"
-                            value={form.businessHoursSchedule.schedule[day].end}
+                            value={dayCfg.end || "18:00"}
                             onChange={(e) => {
-                              const newSchedule = { ...form.businessHoursSchedule.schedule };
-                              newSchedule[day].end = e.target.value;
-                              setForm({ ...form, businessHoursSchedule: { ...form.businessHoursSchedule, schedule: newSchedule }});
+                              const prevSched = form.businessHoursSchedule?.schedule ?? {};
+                              setForm({
+                                ...form,
+                                businessHoursSchedule: {
+                                  ...form.businessHoursSchedule,
+                                  schedule: {
+                                    ...prevSched,
+                                    [day]: { ...dayCfg, end: e.target.value },
+                                  },
+                                },
+                              });
                             }}
                             className="h-8 text-xs w-24"
                           />
                         </div>
                       )}
                     </div>
-                  ))}
+                  );})}
                 </div>
 
                 <Field

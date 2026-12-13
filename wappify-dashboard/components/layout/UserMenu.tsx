@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { LogOut, User } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { LogOut, Settings } from "lucide-react";
 import { useClerk } from "@clerk/nextjs";
 
 interface UserMenuProps {
@@ -13,9 +14,9 @@ interface UserMenuProps {
 export default function UserMenu({ initials, name, email }: UserMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
   const { signOut } = useClerk();
 
-  // Close menu when clicking outside
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
@@ -30,45 +31,41 @@ export default function UserMenu({ initials, name, email }: UserMenuProps) {
 
   return (
     <div className="relative" ref={menuRef}>
-      {/* Avatar Button */}
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="relative flex items-center justify-center w-8 h-8 rounded-full bg-primary/10 border border-primary/20 hover:bg-primary/20 transition-colors focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-background"
+        className="relative flex h-8 w-8 items-center justify-center rounded-full border border-primary/20 bg-primary/10 transition-colors hover:bg-primary/20 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-background"
+        aria-label="Account menu"
       >
-        <span className="text-xs font-bold text-primary uppercase select-none pointer-events-none">
+        <span className="pointer-events-none select-none text-xs font-bold uppercase text-primary">
           {initials}
         </span>
       </button>
 
-      {/* Dropdown Card */}
       {isOpen && (
-        <div className="absolute right-0 top-full mt-2 w-56 rounded-md border bg-card text-card-foreground shadow-md animate-in fade-in-80 zoom-in-95 z-50">
-          <div className="p-3 border-b">
+        <div className="absolute right-0 top-full z-50 mt-2 w-56 rounded-lg border bg-card text-card-foreground shadow-lg animate-in fade-in-80 zoom-in-95">
+          <div className="border-b p-3">
             <p className="text-sm font-medium leading-none">{name}</p>
             {email && (
-              <p className="text-xs text-muted-foreground mt-1 truncate">
-                {email}
-              </p>
+              <p className="mt-1 truncate text-xs text-muted-foreground">{email}</p>
             )}
           </div>
-          
+
           <div className="p-1">
             <button
-              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-muted focus:bg-muted outline-none transition-colors"
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted focus:bg-muted outline-none"
               onClick={() => {
                 setIsOpen(false);
-                // Optionally route to settings
-                // router.push("/settings") 
+                router.push("/settings");
               }}
             >
-              <User className="h-4 w-4" />
-              <span>Profile</span>
+              <Settings className="h-4 w-4 text-muted-foreground" />
+              <span>Workspace Settings</span>
             </button>
           </div>
 
           <div className="border-t p-1">
             <button
-              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-destructive hover:bg-destructive/10 focus:bg-destructive/10 outline-none transition-colors"
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-destructive transition-colors hover:bg-destructive/10 focus:bg-destructive/10 outline-none"
               onClick={() => signOut({ redirectUrl: "/login" })}
             >
               <LogOut className="h-4 w-4" />

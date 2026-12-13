@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getAuthContext } from "@/lib/auth-utils";
+import { requireApiContext } from "@/lib/auth-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -12,12 +12,9 @@ export const dynamic = "force-dynamic";
 // ─────────────────────────────────────────────
 
 export async function GET() {
-  const context = await getAuthContext();
-  const orgId = context?.org?.id;
-
-  if (!orgId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireApiContext({ requireOrg: true });
+  if (!auth.ok) return auth.response;
+  const orgId = auth.org.id;
 
   try {
     const products = await prisma.product.findMany({
@@ -60,12 +57,9 @@ export async function GET() {
 // ─────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
-  const context = await getAuthContext();
-  const orgId = context?.org?.id;
-
-  if (!orgId) {
-    return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN"] });
+  if (!auth.ok) return auth.response;
+  const orgId = auth.org.id;
 
   try {
 
