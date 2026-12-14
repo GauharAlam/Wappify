@@ -31,7 +31,7 @@ export function WhatsApp({ settings }: { settings: StoreSettings }) {
           <p className="text-soft">Your link appears here once Wappify&rsquo;s WhatsApp number is connected.</p>
         )}
       </Section>
-      <Alerts initial={{ number: settings.alertNumber && displayPhone(settings.alertNumber), verified: settings.alertNumberVerified }} />
+      <Alerts ready={Boolean(settings.platformNumber)} initial={{ number: settings.alertNumber && displayPhone(settings.alertNumber), verified: settings.alertNumberVerified }} />
       <BrowserAlerts />
     </>
   );
@@ -43,7 +43,7 @@ interface AlertPhone {
 }
 
 /** The owner messages us from the phone they want alerts on, which proves it's theirs. */
-function Alerts({ initial }: { initial: AlertPhone }) {
+function Alerts({ ready, initial }: { ready: boolean; initial: AlertPhone }) {
   const { isDemo } = useStore();
   const { pending, run } = useAction();
   const [check, setCheck] = useState<{ text: string; link: string; expiresAt: string } | null>(null);
@@ -122,6 +122,8 @@ function Alerts({ initial }: { initial: AlertPhone }) {
             </p>
           </div>
         </div>
+      ) : !ready ? (
+        <p className="text-soft">You can connect a phone here once Wappify&rsquo;s WhatsApp number is connected.</p>
       ) : (
         <Button variant="secondary" onClick={start} loading={pending}>
           <Smartphone /> Connect a phone

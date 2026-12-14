@@ -13,6 +13,7 @@ export const GET = api({}, ({ session: { org } }) => ({
 
 /** Starts connecting a phone: the owner sends this text to us from it. */
 export const POST = api({ roles: MANAGERS }, async ({ session }) => {
+  if (!platformNumber()) throw new ApiError(409, "Wappify's WhatsApp number isn't connected yet.");
   const { text, expiresAt } = await startNumberCheck(session.org.id);
   return { text, expiresAt, link: `https://wa.me/${platformNumber()}?text=${encodeURIComponent(text)}` };
 });

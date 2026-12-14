@@ -47,7 +47,7 @@ npm run db:deploy
 
 ## 4. Backend on Render
 
-Create a Blueprint from this repository; `render.yaml` has the commands. Fill in the variables it asks for, which [`.env.example`](wappify-backend/.env.example) explains. The backend won't start if one it needs is missing, and the log says which.
+Create a Blueprint from this repository; `render.yaml` has the commands. With Supabase, copy both addresses from its **Connect** button: **Transaction pooler** for `DATABASE_URL`, with `?pgbouncer=true` on the end, and **Session pooler** for `DIRECT_URL`. Supabase's "Direct connection" needs IPv6 on its free plan, so it can fail on hosts that only have IPv4. Fill in the variables it asks for, which [`.env.example`](wappify-backend/.env.example) explains. The backend won't start if one it needs is missing, and the log says which.
 
 Check it before sending it any traffic:
 
