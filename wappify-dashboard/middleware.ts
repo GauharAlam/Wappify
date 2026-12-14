@@ -1,5 +1,6 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
+import { hasClerkKeys } from "@/lib/clerk";
 import { isDemo } from "@/lib/demo";
 
 /*
@@ -13,7 +14,7 @@ const isPublic = (path: string) =>
   path === "/" || ["/blog", "/pay/", "/api/pay/", "/api/images/", "/api/webhooks/", "/robots.txt", "/sitemap.xml"].some((start) => path.startsWith(start));
 
 export default function middleware(request: NextRequest, event: NextFetchEvent) {
-  return isDemo || isPublic(request.nextUrl.pathname) ? NextResponse.next() : withClerk(request, event);
+  return isDemo || !hasClerkKeys || isPublic(request.nextUrl.pathname) ? NextResponse.next() : withClerk(request, event);
 }
 
 export const config = {
