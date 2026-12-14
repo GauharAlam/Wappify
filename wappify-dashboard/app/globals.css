@@ -2,98 +2,146 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  :root {
-    --background: 210 40% 98%;
-    --foreground: 240 10% 3.9%;
+/*
+ * Colour has one meaning everywhere in the product:
+ *   leaf (green) = the assistant and primary actions
+ *   rani (pink)  = a person
+ *   gold         = money
+ * Each has a mark (icons, chart fills), an ink (text) and a tint (backgrounds). The three marks stay
+ * distinguishable with colour blindness; see docs/architecture.md before changing them.
+ */
+:root,
+.light {
+  color-scheme: light;
+  --canvas: 244 246 242;
+  --surface: 255 255 255;
+  --sunken: 236 240 234;
+  --ink: 20 33 27;
+  --soft: 86 100 92;
+  --faint: 97 110 102;
+  --line: 224 230 222;
+  --line-strong: 199 208 197;
 
-    --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
+  --primary: 11 107 63;
+  --primary-hover: 9 88 52;
+  --on-primary: 255 255 255;
 
-    --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
+  --leaf: 11 107 63;
+  --leaf-ink: 11 92 55;
+  --leaf-tint: 224 242 229;
+  --rani: 229 57 127;
+  --rani-solid: 204 42 107;
+  --on-rani: 255 255 255;
+  --rani-ink: 176 30 92;
+  --rani-tint: 253 231 240;
+  --gold: 217 148 0;
+  --gold-ink: 122 82 0;
+  --gold-tint: 255 241 204;
+  --danger: 185 58 28;
+  --on-danger: 255 255 255;
+  --danger-ink: 168 50 26;
+  --danger-tint: 252 235 229;
 
-    --primary: 160 84% 30%;
-    --primary-foreground: 0 0% 100%;
+  --shadow: 20 33 27;
+}
 
-    --ai: 243 75% 59%;
-    --ai-foreground: 0 0% 100%;
+.dark {
+  color-scheme: dark;
+  --canvas: 13 20 17;
+  --surface: 20 29 24;
+  --sunken: 27 39 33;
+  --ink: 232 240 234;
+  --soft: 156 173 163;
+  --faint: 132 149 137;
+  --line: 37 49 42;
+  --line-strong: 57 74 64;
 
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222 47% 11.2%;
+  --primary: 61 181 122;
+  --primary-hover: 86 198 143;
+  --on-primary: 6 21 13;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215 16% 46.9%;
+  --leaf: 35 139 87;
+  --leaf-ink: 127 214 165;
+  --leaf-tint: 18 48 31;
+  --rani: 240 80 143;
+  --rani-solid: 255 116 175;
+  --on-rani: 42 10 24;
+  --rani-ink: 255 156 198;
+  --rani-tint: 58 23 38;
+  --gold: 196 146 28;
+  --gold-ink: 247 204 106;
+  --gold-tint: 51 39 11;
+  --danger: 240 121 90;
+  --on-danger: 42 13 6;
+  --danger-ink: 255 164 141;
+  --danger-tint: 59 26 18;
 
-    --accent: 152 76% 95%;
-    --accent-foreground: 160 84% 24%;
-
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 98%;
-
-    --border: 214 32% 91%;
-    --input: 214 32% 91%;
-    --ring: 160 84% 30%;
-
-    --radius: 0.65rem;
-  }
-
-  .dark {
-    --background: 240 10% 3.9%;
-    --foreground: 210 40% 98%;
-
-    --card: 225 17% 8%;
-    --card-foreground: 210 40% 98%;
-
-    --popover: 225 17% 9%;
-    --popover-foreground: 210 40% 98%;
-
-    --primary: 160 84% 39%;
-    --primary-foreground: 160 100% 6%;
-
-    --ai: 239 84% 67%;
-    --ai-foreground: 0 0% 100%;
-
-    --secondary: 222 18% 14%;
-    --secondary-foreground: 210 40% 98%;
-
-    --muted: 222 18% 13%;
-    --muted-foreground: 215 20% 65%;
-
-    --accent: 160 40% 13%;
-    --accent-foreground: 160 84% 65%;
-
-    --destructive: 0 62.8% 40%;
-    --destructive-foreground: 210 40% 98%;
-
-    --border: 240 4% 16%;
-    --input: 240 4% 18%;
-    --ring: 160 84% 39%;
-  }
+  --shadow: 0 0 0;
 }
 
 @layer base {
   * {
-    @apply border-border;
+    @apply border-line;
   }
-
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
   body {
-    @apply bg-background text-foreground;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    @apply bg-canvas font-sans text-sm text-ink antialiased;
   }
-
-  h1, h2, h3, h4, h5, h6 {
-    @apply font-display font-semibold tracking-tight;
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  ::selection {
+    @apply bg-marigold text-forest;
+  }
+  :focus-visible {
+    @apply outline-none ring-2 ring-primary ring-offset-2 ring-offset-surface;
+  }
+  /* Thin, quiet scrollbars inside panes. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--line-strong)) transparent;
   }
 }
 
-@layer utilities {
-  .scrollbar-hide {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
+@layer components {
+  /* Anek Latin is drawn small on its body, and slightly wide is where it has the most character. */
+  .display {
+    @apply font-display font-bold tracking-[-0.03em];
+    font-stretch: 108%;
+    line-height: 1;
   }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+  /* The printed bill: our one recurring object, torn along the bottom.
+     The clip drops the last rows, where a fractional height lets the mask repeat as a hairline. */
+  .bill {
+    @apply bg-paper pb-5 font-mono text-forest;
+    mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% 100% / 12px 100% repeat-x;
+    clip-path: inset(0 0 2px);
+  }
+  /* The same tear, for the bottom edge of a full-width band of colour. */
+  .torn {
+    @apply pb-6;
+    mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% 100% / 28px 100% repeat-x;
+    clip-path: inset(0 0 2px);
+  }
+  .bill-rule {
+    @apply border-t border-dashed border-current opacity-30;
+  }
+}
 
-  .scrollbar-hide::-webkit-scrollbar {
-    display: none;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

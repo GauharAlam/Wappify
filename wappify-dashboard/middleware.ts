@@ -1,23 +1,21 @@
-import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { clerkMiddleware } from "@clerk/nextjs/server";
+import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
+import { isDemo } from "@/lib/demo";
 
-const isPublicRoute = createRouteMatcher([
-  "/",
-  "/login(.*)",
-  "/register(.*)",
-  "/blog(.*)",
-  "/api/webhook(.*)",
-  "/api/webhooks(.*)",
-]);
+/*
+ * This only makes the Clerk session readable. Access is decided where data is read: pages call
+ * `requireStore()` (lib/auth.ts) and API routes are wrapped in `api()` (lib/api.ts).
+ */
+const withClerk = clerkMiddleware();
 
-export default clerkMiddleware(async (auth, req) => {
-  if (!isPublicRoute(req)) {
-    await auth.protect();
-  }
-});
+/** Read by people who never log in. A customer paying a bill shouldn't depend on our login provider. */
+const isPublic = (path: string) =>
+  path === "/" || ["/blog", "/pay/", "/api/pay/", "/api/images/", "/api/webhooks/", "/robots.txt", "/sitemap.xml"].some((start) => path.startsWith(start));
+
+export default function middleware(request: NextRequest, event: NextFetchEvent) {
+  return isDemo || isPublic(request.nextUrl.pathname) ? NextResponse.next() : withClerk(request, event);
+}
 
 export const config = {
-  matcher: [
-    "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
-    "/(api|trpc)(.*)",
-  ],
+  matcher: ["/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|webmanifest)).*)", "/api/(.*)"],
 };

@@ -1,63 +1,33 @@
-import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
-import { requireApiContext } from "@/lib/auth-utils";
+import { Prisma, prisma } from "@wappify/db";
+import { z } from "zod";
+import { api, ApiError, MANAGERS } from "@/lib/api";
+import { getBilling } from "@/lib/queries/store";
+import { utrSchema } from "@/lib/schemas";
 
-export const dynamic = "force-dynamic";
-
-export async function POST(req: Request) {
-  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN"] });
-  if (!auth.ok) return auth.response;
-
-  try {
-    const body = (await req.json()) as { planTier?: unknown; upiRef?: unknown };
-    const { planTier, upiRef } = body;
-
-    if (typeof planTier !== "string" || !["STARTER", "PRO"].includes(planTier)) {
-      return NextResponse.json(
-        { success: false, message: "Invalid plan tier. Choose STARTER or PRO." },
-        { status: 400 },
-      );
+/** Records a UPI payment for a platform admin to check against the bank. */
+export const POST = api(
+  { roles: MANAGERS, body: z.object({ tier: z.enum(["STARTER", "PRO"]), reference: utrSchema }) },
+  async ({ session, body: { tier, reference } }) => {
+    const orgId = session.org.id;
+    const current = await prisma.subscription.findUnique({ where: { orgId } });
+    if (current?.paymentMethod === "RAZORPAY" && ["ACTIVE", "AUTHENTICATED"].includes(current.status)) {
+      throw new ApiError(409, "Your plan is paid by card. Cancel it first to switch to UPI.");
     }
-
-    const cleanedUtr = typeof upiRef === "string" ? upiRef.trim() : "";
-    if (!/^[A-Za-z0-9]{12,35}$/.test(cleanedUtr)) {
-      return NextResponse.json(
-        { success: false, message: "Please provide a valid 12–35 character alphanumeric UTR reference." },
-        { status: 400 },
-      );
+    const data = {
+      status: "PENDING" as const,
+      paymentMethod: "UPI",
+      requestedTier: tier,
+      upiTransactionRef: reference,
+      cancelledAt: null,
+    };
+    try {
+      await prisma.subscription.upsert({ where: { orgId }, update: data, create: { ...data, orgId } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        throw new ApiError(409, "This UTR has already been used for a payment.");
+      }
+      throw error;
     }
-
-    const subscription = await prisma.subscription.upsert({
-      where: { orgId: auth.org.id },
-      update: {
-        planTier: planTier as "STARTER" | "PRO",
-        status: "PENDING",
-        paymentMethod: "UPI",
-        upiTransactionRef: cleanedUtr,
-        cancelledAt: null,
-      },
-      create: {
-        orgId: auth.org.id,
-        planTier: planTier as "STARTER" | "PRO",
-        status: "PENDING",
-        paymentMethod: "UPI",
-        upiTransactionRef: cleanedUtr,
-      },
-    });
-
-    return NextResponse.json({ success: true, subscription });
-  } catch (error: unknown) {
-    console.error("[API /billing/upi] Error:", error);
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      return NextResponse.json(
-        { success: false, message: "This UTR reference has already been submitted." },
-        { status: 409 },
-      );
-    }
-    return NextResponse.json(
-      { success: false, message: "Failed to submit UPI payment." },
-      { status: 500 },
-    );
-  }
-}
+    return getBilling(orgId);
+  },
+);

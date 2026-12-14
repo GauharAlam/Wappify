@@ -1,5 +1,7 @@
 # Wappify modular platform blueprint
 
+> **An earlier plan, kept for its ideas.** The product was rebuilt in December 2026 and no longer has the modules, routes or folders described here. See [How it fits together](architecture.md) for what exists today.
+
 ## Product decision
 
 Wappify is a WhatsApp business operating system, not a single dashboard. The platform is structured around one tenant model:

@@ -1,61 +1,56 @@
-# Twilio WhatsApp setup
+# WhatsApp setup
 
-Wappify uses one Twilio WhatsApp sender for inbound conversations, AI replies, and dashboard broadcasts. Twilio credentials stay in the backend; the dashboard only uses a shared server-to-server token.
+All stores share one WhatsApp number, run through Twilio. Each store has its own link, which opens a chat with `STORE-<code>` already typed. That first message tells Wappify which store the customer wants, and it's remembered from then on.
 
-## 1. Configure Twilio
+## Connect the number
 
-1. Create a Twilio account and enable WhatsApp for the sender you will use. For development, join the [Twilio WhatsApp Sandbox](https://www.twilio.com/docs/whatsapp/sandbox). For production, complete Twilio's WhatsApp sender onboarding.
-2. In the Twilio Console, open the WhatsApp sender configuration and set **When a message comes in** to:
+1. In Twilio, set up a WhatsApp sender. While developing, the [WhatsApp sandbox](https://www.twilio.com/docs/whatsapp/sandbox) works too, though everyone who writes to it has to join it first.
+2. In the sender's settings, set **When a message comes in** to `https://<backend-domain>/api/webhooks/whatsapp`, method **POST**.
+3. On the backend, set:
 
-   ```text
-   https://<backend-domain>/api/webhooks/whatsapp
+   ```dotenv
+   TWILIO_ACCOUNT_SID=AC...
+   TWILIO_AUTH_TOKEN=...
+   TWILIO_WHATSAPP_NUMBER=<digits only, with country code>
+   TWILIO_WEBHOOK_URL=https://<backend-domain>/api/webhooks/whatsapp
    ```
 
-   Choose `POST`. The URL must be HTTPS in production and must exactly match `TWILIO_WEBHOOK_URL`, including any path and query string.
-3. Copy the Account SID and Auth Token from the Twilio Console. Treat the Auth Token like a password.
+   `TWILIO_WEBHOOK_URL` must match what you typed into Twilio character for character. Twilio signs each message using that address, and Wappify turns away anything whose signature doesn't match.
+4. On the dashboard, set `PLATFORM_WHATSAPP_NUMBER` to the same number. Store links and QR codes are built from it.
 
-## 2. Configure environment variables
+Delivery updates need no setup. Wappify asks Twilio to send them to the same address with `/status` on the end.
 
-In `wappify-backend/.env`:
+To test from your own computer, expose port 8080 with an HTTPS tunnel and use the tunnel's address in both places.
 
-```dotenv
-TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-TWILIO_AUTH_TOKEN=your_twilio_auth_token
-TWILIO_WHATSAPP_NUMBER=14155238886
-TWILIO_WEBHOOK_URL=https://<backend-domain>/api/webhooks/whatsapp
-BACKEND_INTERNAL_API_TOKEN=<a-long-random-shared-secret>
+## The 24-hour rule
+
+WhatsApp only lets a business write freely for 24 hours after the customer's last message. After that, it has to be a template Meta has approved. Twilio reports a refused message as [error 63016](https://www.twilio.com/docs/api/errors/63016). Wappify follows the rule for you:
+
+| What | Within 24 hours | After 24 hours |
+|---|---|---|
+| Replies from the inbox | Sent | Not sent, and the inbox explains why |
+| Campaigns | Sent | Sent if the campaign has a template, otherwise skipped and reported |
+| Alerts to the store's owner | Sent | Sent if `TWILIO_ALERT_TEMPLATE_SID` is set |
+
+## Templates
+
+Create them in Twilio's Content Template Builder and submit them for WhatsApp approval. Copy the ID that starts with `HX`.
+
+**For campaigns**, stores paste the ID into the campaign. Wappify fills in two blanks: `{{1}}` is the customer's first name and `{{2}}` is the store's name.
+
+**For alerts**, set `TWILIO_ALERT_TEMPLATE_SID` on the backend. It fills in three: `{{1}}` is the customer, `{{2}}` is what happened and `{{3}}` is a link to the chat. For example:
+
+```text
+{{1}} needs you.
+{{2}}
+
+Open the chat: {{3}}
 ```
 
-`TWILIO_WHATSAPP_NUMBER` is the Twilio WhatsApp sender in E.164 format, without `whatsapp:`. Wappify adds that prefix when calling Twilio.
+## If something doesn't work
 
-In `wappify-dashboard/.env.local`:
-
-```dotenv
-BACKEND_API_URL=https://<backend-domain>
-BACKEND_INTERNAL_API_TOKEN=<the-same-long-random-shared-secret>
-```
-
-Do not expose either token with a `NEXT_PUBLIC_` prefix and never commit real values.
-
-## 3. Run and verify
-
-1. Start the backend and dashboard.
-2. Send a WhatsApp message to the Twilio sender. Twilio signs the form webhook; Wappify validates its `X-Twilio-Signature` before writing the event to `WebhookEvent`.
-3. Confirm the backend logs `Event queued`, then confirm an AI reply arrives.
-4. Send a dashboard broadcast. The dashboard calls the protected backend endpoint, `POST /api/messages`, which sends through Twilio and increments the organization message count.
-
-The backend returns `401` for a missing or mismatched internal token and rejects unsigned or invalid Twilio webhook requests.
-
-## Broadcast and production notes
-
-- WhatsApp allows free-form replies only during the customer service window after a customer message. Outside that window, broadcasts must use an approved WhatsApp template. This implementation sends text messages; add Twilio template/content support before scheduling campaigns outside the window.
-- The Twilio sandbox is for testing only. Recipients must join the sandbox and production traffic requires an approved sender.
-- Use a publicly reachable HTTPS backend URL. For local testing, use a secure tunnel and set `TWILIO_WEBHOOK_URL` to its exact public URL.
-- Rotate `TWILIO_AUTH_TOKEN` and `BACKEND_INTERNAL_API_TOKEN` wherever they are configured if either is exposed.
-
-## Implementation map
-
-- `wappify-backend/src/services/twilioWhatsapp.service.ts` sends WhatsApp messages and validates Twilio signatures using the official Twilio Node SDK.
-- `wappify-backend/src/controllers/whatsappWebhook.controller.ts` accepts signed inbound form webhooks and persists them in the existing durable queue.
-- `wappify-backend/src/services/queueProcessor.service.ts` converts Twilio payloads into the existing AI routing flow.
-- `wappify-backend/src/controllers/messages.controller.ts` exposes the internal send endpoint used by dashboard broadcasts.
+| You see | Likely cause |
+|---|---|
+| `Rejected a WhatsApp webhook with an invalid signature` in the log | `TWILIO_WEBHOOK_URL` differs from the address in Twilio, or the auth token is wrong |
+| A customer is told to open the shop's link | They wrote to the number directly, so nothing says which store they want |
+| Messages marked as failed in the inbox | The reason, or Twilio's error number, is under the message |

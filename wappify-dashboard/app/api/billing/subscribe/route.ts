@@ -1,89 +1,26 @@
-import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { createSubscription, PLAN_CONFIG } from "@/lib/razorpay-billing";
-import { requireApiContext } from "@/lib/auth-utils";
+import { prisma } from "@wappify/db";
+import { z } from "zod";
+import { api, ApiError, MANAGERS } from "@/lib/api";
+import { createSubscription } from "@/lib/billing";
 
-export const dynamic = "force-dynamic";
-
-export async function POST(req: NextRequest) {
-  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN"] });
-  if (!auth.ok) return auth.response;
-
-  try {
-    const body = (await req.json()) as { planTier?: unknown };
-    const { planTier } = body;
-
-    if (typeof planTier !== "string" || !["STARTER", "PRO"].includes(planTier)) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "Invalid plan tier. Use STARTER or PRO (Enterprise requires contacting sales).",
-        },
-        { status: 400 },
-      );
-    }
-
-    const subscription = await prisma.subscription.findUnique({
-      where: { orgId: auth.org.id },
-    });
-
-    if (
-      subscription &&
-      ["ACTIVE", "AUTHENTICATED", "CREATED"].includes(subscription.status)
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: `You already have an ${subscription.status.toLowerCase()} subscription on the ${subscription.planTier} plan.`,
-        },
-        { status: 409 },
-      );
-    }
-
-    const razorpaySub = await createSubscription({
-      planTier: planTier as "STARTER" | "PRO",
-      merchantEmail: auth.appUser.email || "",
-      merchantName: auth.org.name,
-      merchantId: auth.org.id,
-    });
-
-    const newSubscription = await prisma.subscription.upsert({
-      where: { orgId: auth.org.id },
-      create: {
-        orgId: auth.org.id,
-        planTier: planTier as "STARTER" | "PRO",
-        status: "CREATED",
-        paymentMethod: "RAZORPAY",
-        razorpaySubscriptionId: razorpaySub.id,
-        razorpayPlanId: razorpaySub.plan_id,
-        razorpayCustomerId: razorpaySub.customer_id,
-      },
-      update: {
-        planTier: planTier as "STARTER" | "PRO",
-        status: "CREATED",
-        paymentMethod: "RAZORPAY",
-        razorpaySubscriptionId: razorpaySub.id,
-        razorpayPlanId: razorpaySub.plan_id,
-        razorpayCustomerId: razorpaySub.customer_id,
-        cancelledAt: null,
-      },
-    });
-
-    return NextResponse.json({
-      success: true,
-      subscriptionId: newSubscription.id,
-      razorpaySubscriptionId: razorpaySub.id,
-      checkoutUrl: razorpaySub.short_url,
-      planTier,
-      planName: PLAN_CONFIG[planTier as keyof typeof PLAN_CONFIG].name,
-    });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to create subscription";
-    console.error("[BILLING API] Error creating subscription:", message);
-    return NextResponse.json(
-      { success: false, message },
-      { status: 500 },
-    );
+/** Starts a card subscription. Nothing changes until Razorpay's webhook says it's active. */
+export const POST = api({ roles: MANAGERS, body: z.object({ tier: z.enum(["STARTER", "PRO"]) }) }, async ({ session, body: { tier } }) => {
+  const orgId = session.org.id;
+  const current = await prisma.subscription.findUnique({ where: { orgId } });
+  if (current?.paymentMethod === "RAZORPAY" && ["ACTIVE", "AUTHENTICATED"].includes(current.status)) {
+    throw new ApiError(409, "You already have a plan. Cancel it first; you'll keep it until the end of the month you've paid for.");
   }
-}
+
+  const created = await createSubscription(tier, session.org);
+  const data = {
+    status: "CREATED" as const,
+    paymentMethod: "RAZORPAY",
+    requestedTier: tier,
+    razorpaySubscriptionId: created.id,
+    razorpayPlanId: created.plan_id,
+    razorpayCustomerId: created.customer_id,
+    cancelledAt: null,
+  };
+  await prisma.subscription.upsert({ where: { orgId }, update: data, create: { ...data, orgId } });
+  return { checkoutUrl: created.short_url };
+});

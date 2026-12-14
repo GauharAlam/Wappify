@@ -2,25 +2,33 @@ services:
   - type: web
     name: wappify-backend
     runtime: node
-    rootDir: wappify-backend
     plan: starter
-    buildCommand: npm ci && npx prisma generate && npm run build
-    preDeployCommand: npx prisma migrate deploy
-    startCommand: npm start
+    # Built from the repository root: the backend shares packages/ with the dashboard.
+    buildCommand: npm ci --include=dev && npm run build -w wappify-backend
+    preDeployCommand: npm run db:deploy
+    startCommand: npm run start -w wappify-backend
+    healthCheckPath: /health/ready
+    buildFilter:
+      paths:
+        - packages/**
+        - wappify-backend/**
+        - package.json
+        - package-lock.json
+        - render.yaml
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 8080
+      - key: NODE_VERSION
+        value: "22"
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
         sync: false
-      - key: REDIS_URL
+      - key: BACKEND_INTERNAL_API_TOKEN
         sync: false
-      - key: RAZORPAY_WEBHOOK_SECRET
+      - key: CREDENTIALS_ENCRYPTION_KEY
         sync: false
-      - key: GEMINI_API_KEY
+      - key: DASHBOARD_URL
         sync: false
       - key: TWILIO_ACCOUNT_SID
         sync: false
@@ -30,9 +38,9 @@ services:
         sync: false
       - key: TWILIO_WEBHOOK_URL
         sync: false
-      - key: BACKEND_INTERNAL_API_TOKEN
+      - key: TWILIO_ALERT_TEMPLATE_SID
         sync: false
-      - key: DASHBOARD_URL
+      - key: GEMINI_API_KEY
         sync: false
-      - key: BASE_URL
+      - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
