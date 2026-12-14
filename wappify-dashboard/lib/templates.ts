@@ -1,288 +1,139 @@
-import { AutoTrigger, MatchMode, AutoAction } from "@prisma/client";
+import type { AutoAction, AutoTrigger, MatchMode } from "@wappify/db";
 
-export interface TemplateRule {
+interface TemplateRule {
   name: string;
   trigger: AutoTrigger;
   matchMode: MatchMode;
   keywords: string[];
   action: AutoAction;
-  responseText?: string | null;
-  priority: number;
+  responseText?: string;
+  tag?: string;
 }
 
-export interface TemplateTag {
-  name: string;
-  color: string;
-}
-
-export interface UseCaseTemplate {
+export interface StoreTemplate {
   id: string;
   name: string;
   description: string;
-  icon: string; // Lucide icon name
-  exampleUseCases: string[];
-  defaultRules: TemplateRule[];
-  defaultTags: TemplateTag[];
-  defaultAiContext: string;
+  /** Asked during set-up; the answers become the assistant's instructions. */
+  questions: { label: string; placeholder: string }[];
+  tags: { name: string; color: string }[];
+  rules: TemplateRule[];
+  sampleQuestion: string;
 }
 
-export const ONBOARDING_TEMPLATES: UseCaseTemplate[] = [
+/*
+ * Rules here only cover what must never be left to judgement. The assistant handles everything else,
+ * so broad words like "price" are deliberately absent: they'd swallow real questions.
+ */
+const person: TemplateRule = {
+  name: "Wants a person",
+  trigger: "KEYWORD",
+  matchMode: "CONTAINS",
+  keywords: ["talk to a person", "speak to someone", "customer care", "call me"],
+  action: "ESCALATE_TO_HUMAN",
+};
+const problem: TemplateRule = {
+  name: "Something went wrong",
+  trigger: "KEYWORD",
+  matchMode: "CONTAINS",
+  keywords: ["refund", "damaged", "wrong item", "complaint", "not received"],
+  action: "ESCALATE_TO_HUMAN",
+  responseText: "Sorry about that. I've passed this to our team and someone will reply to you here.",
+  tag: "Order issue",
+};
+const catalogue: TemplateRule = {
+  name: "Show the catalogue",
+  trigger: "KEYWORD",
+  matchMode: "EXACT",
+  keywords: ["menu", "catalogue", "catalog", "price list", "products"],
+  action: "SEND_CATALOG",
+};
+const bulk: TemplateRule = {
+  name: "Bulk enquiries",
+  trigger: "KEYWORD",
+  matchMode: "CONTAINS",
+  keywords: ["wholesale", "bulk", "dealer", "distributor"],
+  action: "ESCALATE_TO_HUMAN",
+  responseText: "Thanks for asking. I've passed this to our team, who'll share pricing with you here.",
+  tag: "Wholesale",
+};
+
+const green = "#0B6B3F";
+const pink = "#CC2A6B";
+const gold = "#B27900";
+const blue = "#2F6FB3";
+
+export const TEMPLATES: StoreTemplate[] = [
   {
     id: "sell_products",
-    name: "Sell Products (E-commerce)",
-    description: "Ideal for retail brands. Automate product discovery and answer common questions about orders and pricing.",
-    icon: "ShoppingBag",
-    exampleUseCases: ["Share catalog", "Check order status", "Handle sizing queries"],
-    defaultTags: [
-      { name: "High Intent", color: "#10b981" }, // green
-      { name: "Order Query", color: "#3b82f6" }, // blue
-      { name: "VIP Customer", color: "#8b5cf6" }, // purple
+    name: "Products you ship",
+    description: "Clothing, beauty, home, gifts",
+    questions: [
+      { label: "How long does delivery take, and what does it cost?", placeholder: "3 to 5 days across India. Free above ₹999, otherwise ₹79." },
+      { label: "What's your returns policy?", placeholder: "Exchange within 7 days if unused. No returns on sale items." },
+      { label: "Anything customers often ask?", placeholder: "Sizes run S to XXL. Cold wash separately the first time." },
     ],
-    defaultRules: [
-      {
-        name: "Welcome Greeting",
-        trigger: "FIRST_MESSAGE",
-        matchMode: "EXACT",
-        keywords: [],
-        action: "SEND_GREETING",
-        priority: 10,
-      },
-      {
-        name: "Product Inquiry",
-        trigger: "KEYWORD",
-        matchMode: "CONTAINS",
-        keywords: ["price", "cost", "catalog", "products", "show me", "menu"],
-        action: "SEND_CATALOG",
-        priority: 20,
-      },
-      {
-        name: "Order Tracking",
-        trigger: "KEYWORD",
-        matchMode: "CONTAINS",
-        keywords: ["track", "order status", "where is my order", "delivery status"],
-        action: "SEND_TEXT",
-        responseText: "To track your order, please reply with your Order ID or email address.",
-        priority: 30,
-      },
-      {
-        name: "AI Fallback",
-        trigger: "ALL_MESSAGES",
-        matchMode: "EXACT",
-        keywords: [],
-        action: "FORWARD_TO_AI",
-        priority: 100,
-      },
-    ],
-    defaultAiContext: "You are a friendly sales assistant for an e-commerce store. Focus on converting visitors into buyers by highlighting product benefits, return policies (7 days), and shipping times (typically 3-5 days).",
+    tags: [{ name: "Order issue", color: pink }, { name: "Wholesale", color: blue }, { name: "VIP", color: gold }],
+    rules: [problem, bulk, person, catalogue],
+    sampleQuestion: "Hi, how long does delivery to Pune take?",
   },
   {
-    id: "customer_inquiries",
-    name: "Manage Customer Inquiries",
-    description: "Perfect for service businesses. Answer FAQs automatically and route complex issues to human agents.",
-    icon: "MessageCircleQuestion",
-    exampleUseCases: ["Business hours", "Location", "General questions"],
-    defaultTags: [
-      { name: "Urgent", color: "#ef4444" }, // red
-      { name: "General Question", color: "#6b7280" }, // gray
-      { name: "Needs Follow-up", color: "#f59e0b" }, // amber
+    id: "food_orders",
+    name: "Food and home kitchen",
+    description: "Tiffin, bakery, sweets, snacks",
+    questions: [
+      { label: "Where do you deliver, and when?", placeholder: "Within 6 km of Koramangala, 12 to 3 pm and 7 to 10 pm." },
+      { label: "How much notice do you need?", placeholder: "Same day before 10 am. Cakes need 24 hours." },
+      { label: "Anything about ingredients or allergies?", placeholder: "Pure veg kitchen. Eggless on request. We use nuts." },
     ],
-    defaultRules: [
+    tags: [{ name: "Order issue", color: pink }, { name: "Regular", color: green }, { name: "Party order", color: gold }],
+    rules: [problem, { ...bulk, name: "Party and bulk orders", keywords: ["party order", "bulk", "catering", "event"], tag: "Party order" }, person, catalogue],
+    sampleQuestion: "Hi, do you deliver today evening?",
+  },
+  {
+    id: "services",
+    name: "Services and bookings",
+    description: "Salon, tuition, repairs, studio",
+    questions: [
+      { label: "Where are you, and what are your hours?", placeholder: "2nd floor, 14 Hill Road, Bandra. 10 am to 8 pm, closed Mondays." },
+      { label: "How do bookings and cancellations work?", placeholder: "We confirm a slot within the hour. Cancel up to 4 hours before." },
+      { label: "Anything customers often ask?", placeholder: "Home visits are available within 5 km for ₹200 extra." },
+    ],
+    tags: [{ name: "Booking", color: green }, { name: "Order issue", color: pink }, { name: "VIP", color: gold }],
+    rules: [
       {
-        name: "Welcome & Menu",
-        trigger: "FIRST_MESSAGE",
-        matchMode: "EXACT",
-        keywords: [],
-        action: "SEND_GREETING",
-        priority: 10,
-      },
-      {
-        name: "Talk to Human",
+        name: "Booking requests",
         trigger: "KEYWORD",
         matchMode: "CONTAINS",
-        keywords: ["human", "agent", "support", "help", "representative"],
+        keywords: ["appointment", "book a slot", "reschedule"],
         action: "ESCALATE_TO_HUMAN",
-        priority: 20,
+        responseText: "Happy to set that up. Which day and time suit you? Our team will confirm it here.",
+        tag: "Booking",
       },
-      {
-        name: "Location Info",
-        trigger: "KEYWORD",
-        matchMode: "CONTAINS",
-        keywords: ["where", "address", "location", "visit"],
-        action: "SEND_TEXT",
-        responseText: "We are located at [Your Address Here]. We are open Monday to Friday, 9 AM to 6 PM.",
-        priority: 30,
-      },
-      {
-        name: "AI Assistant",
-        trigger: "ALL_MESSAGES",
-        matchMode: "EXACT",
-        keywords: [],
-        action: "FORWARD_TO_AI",
-        priority: 100,
-      },
+      problem,
+      person,
+      catalogue,
     ],
-    defaultAiContext: "You are a helpful customer service representative. Your primary goal is to provide accurate information about the business, its location, and services. If you cannot answer a question, advise the customer to type 'human' to speak to staff.",
+    sampleQuestion: "Hi, are you open on Monday?",
   },
   {
-    id: "book_appointments",
-    name: "Book Appointments",
-    description: "Designed for clinics, salons, and consultants. Automate scheduling and send booking reminders.",
-    icon: "CalendarCheck",
-    exampleUseCases: ["Schedule visits", "Check availability", "Rescheduling"],
-    defaultTags: [
-      { name: "New Patient/Client", color: "#0ea5e9" }, // light blue
-      { name: "Booked", color: "#22c55e" }, // green
-      { name: "Cancelled", color: "#ef4444" }, // red
+    id: "wholesale",
+    name: "Wholesale and B2B",
+    description: "Bulk supply, resellers, retailers",
+    questions: [
+      { label: "What's your minimum order?", placeholder: "25 pieces per design, or ₹15,000 mixed." },
+      { label: "How do dispatch and payment work?", placeholder: "Dispatch in 4 working days after full payment. GST invoice included." },
+      { label: "Anything customers often ask?", placeholder: "Samples are available at cost. We ship by VRL and Delhivery." },
     ],
-    defaultRules: [
-      {
-        name: "Booking Request",
-        trigger: "KEYWORD",
-        matchMode: "CONTAINS",
-        keywords: ["book", "appointment", "schedule", "visit", "consultation"],
-        action: "SEND_TEXT",
-        responseText: "Hi! To book an appointment, please visit our scheduling page at [Your Link Here] or tell us your preferred date and time.",
-        priority: 20,
-      },
-      {
-        name: "Reschedule/Cancel",
-        trigger: "KEYWORD",
-        matchMode: "CONTAINS",
-        keywords: ["cancel", "reschedule", "change"],
-        action: "ESCALATE_TO_HUMAN",
-        priority: 30,
-      },
-      {
-        name: "AI Receptionist",
-        trigger: "ALL_MESSAGES",
-        matchMode: "EXACT",
-        keywords: [],
-        action: "FORWARD_TO_AI",
-        priority: 100,
-      },
-    ],
-    defaultAiContext: "You are a virtual receptionist. Your goal is to help clients understand available services and guide them toward booking an appointment. Be polite, professional, and clear about cancellation policies (24 hours notice required).",
-  },
-  {
-    id: "capture_leads",
-    name: "Capture Leads (B2B/Real Estate)",
-    description: "Capture contact details, qualify leads, and schedule demos automatically.",
-    icon: "Magnet",
-    exampleUseCases: ["Collect emails", "Qualify prospects", "Book demos"],
-    defaultTags: [
-      { name: "Hot Lead", color: "#ef4444" }, // red
-      { name: "Warm Lead", color: "#f59e0b" }, // amber
-      { name: "Cold Lead", color: "#3b82f6" }, // blue
-    ],
-    defaultRules: [
-      {
-        name: "Demo Request",
-        trigger: "KEYWORD",
-        matchMode: "CONTAINS",
-        keywords: ["demo", "trial", "presentation", "meeting"],
-        action: "SEND_TEXT",
-        responseText: "Thanks for your interest! You can book a live demo directly here: [Your Calendly Link].",
-        priority: 20,
-      },
-      {
-        name: "Pricing Details",
-        trigger: "KEYWORD",
-        matchMode: "CONTAINS",
-        keywords: ["pricing", "cost", "quote", "estimate"],
-        action: "SEND_TEXT",
-        responseText: "Our pricing depends on your specific needs. Please share your email address and company name, and a sales rep will reach out shortly.",
-        priority: 30,
-      },
-      {
-        name: "AI Lead Qualifier",
-        trigger: "ALL_MESSAGES",
-        matchMode: "EXACT",
-        keywords: [],
-        action: "FORWARD_TO_AI",
-        priority: 100,
-      },
-    ],
-    defaultAiContext: "You are a sales development representative. Your goal is to qualify inbound leads by asking about their company size, current challenges, and timeline. Encourage them to book a demo once qualified.",
-  },
-  {
-    id: "customer_support",
-    name: "Customer Support (Helpdesk)",
-    description: "A robust setup for handling technical support, troubleshooting, and ticket routing.",
-    icon: "Headset",
-    exampleUseCases: ["Troubleshooting", "Returns", "Warranty claims"],
-    defaultTags: [
-      { name: "Bug Report", color: "#ef4444" }, // red
-      { name: "Feature Request", color: "#8b5cf6" }, // purple
-      { name: "Resolved", color: "#10b981" }, // green
-    ],
-    defaultRules: [
-      {
-        name: "Issue Reporting",
-        trigger: "KEYWORD",
-        matchMode: "CONTAINS",
-        keywords: ["broken", "not working", "bug", "issue", "error", "fail"],
-        action: "SEND_TEXT",
-        responseText: "I'm sorry you're experiencing issues. Please provide a brief description of the problem and any error codes, and an agent will assist you shortly.",
-        priority: 20,
-      },
-      {
-        name: "Escalate to Tier 2",
-        trigger: "KEYWORD",
-        matchMode: "CONTAINS",
-        keywords: ["manager", "escalate", "human", "agent"],
-        action: "ESCALATE_TO_HUMAN",
-        priority: 30,
-      },
-      {
-        name: "AI Support Bot",
-        trigger: "ALL_MESSAGES",
-        matchMode: "EXACT",
-        keywords: [],
-        action: "FORWARD_TO_AI",
-        priority: 100,
-      },
-    ],
-    defaultAiContext: "You are a tier-1 technical support agent. Try to solve basic issues by asking troubleshooting questions (e.g., Have you tried restarting? Are you on the latest version?). If the issue seems complex, advise them that a human agent will take over.",
-  },
-  {
-    id: "marketing",
-    name: "Marketing Campaigns",
-    description: "Optimize for outbound broadcasts, managing opt-ins, and handling promotional replies.",
-    icon: "Megaphone",
-    exampleUseCases: ["Promotions", "Newsletters", "Event invites"],
-    defaultTags: [
-      { name: "Opted In", color: "#22c55e" }, // green
-      { name: "Opted Out", color: "#9ca3af" }, // gray
-      { name: "Promo Engaged", color: "#f59e0b" }, // amber
-    ],
-    defaultRules: [
-      {
-        name: "Opt-Out Handler",
-        trigger: "KEYWORD",
-        matchMode: "EXACT",
-        keywords: ["stop", "unsubscribe", "opt out"],
-        action: "SEND_TEXT",
-        responseText: "You have been unsubscribed from our promotional messages. You will only receive transactional updates.",
-        priority: 10,
-      },
-      {
-        name: "Promo Reply",
-        trigger: "KEYWORD",
-        matchMode: "CONTAINS",
-        keywords: ["offer", "discount", "coupon", "sale"],
-        action: "SEND_TEXT",
-        responseText: "Use code WELCOME20 for 20% off your next purchase! Valid until the end of the month.",
-        priority: 20,
-      },
-      {
-        name: "AI Brand Ambassador",
-        trigger: "ALL_MESSAGES",
-        matchMode: "EXACT",
-        keywords: [],
-        action: "FORWARD_TO_AI",
-        priority: 100,
-      },
-    ],
-    defaultAiContext: "You are an enthusiastic brand ambassador. Respond to customer inquiries about our latest marketing campaigns and promotions. Keep the tone energetic, upbeat, and persuasive.",
+    tags: [{ name: "Wholesale", color: blue }, { name: "Order issue", color: pink }, { name: "Sample sent", color: gold }],
+    rules: [problem, { ...bulk, name: "Quotes", keywords: ["quote", "quotation", "dealer", "distributor", "bulk"] }, person, catalogue],
+    sampleQuestion: "Hi, what's your minimum order?",
   },
 ];
+
+/** Joins the answers into instructions the assistant can follow. */
+export const composeGuidance = (template: StoreTemplate, answers: string[]): string =>
+  template.questions
+    .map((question, i) => (answers[i]?.trim() ? `${question.label}\n${answers[i].trim()}` : null))
+    .filter(Boolean)
+    .join("\n\n");

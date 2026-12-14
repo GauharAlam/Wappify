@@ -1,119 +1,25 @@
-import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
-import { requireApiContext } from "@/lib/auth-utils";
+import { prisma } from "@wappify/db";
+import { api, ApiError, MANAGERS } from "@/lib/api";
+import { audit } from "@/lib/audit";
+import { getContact } from "@/lib/queries/contacts";
+import { contactSchema } from "@/lib/schemas";
 
-export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const auth = await requireApiContext({ requireOrg: true });
-  if (!auth.ok) return auth.response;
+export const GET = api({}, ({ session, params }) => getContact(session.org.id, params.id));
 
-  try {
-    const { id: contactId } = await params;
+export const PATCH = api({ body: contactSchema.partial() }, async ({ session, params, body }) => {
+  await prisma.contact.update({
+    where: { id: params.id, orgId: session.org.id },
+    // The inbox shows this name too.
+    data: { ...body, conversations: { updateMany: { where: {}, data: { updatedAt: new Date() } } } },
+  });
+  return getContact(session.org.id, params.id);
+});
 
-    const contact = await prisma.contact.findFirst({
-      where: { id: contactId, orgId: auth.org.id },
-      include: {
-        conversations: {
-          orderBy: { lastMessageAt: "desc" },
-          take: 5,
-        },
-        orders: {
-          orderBy: { createdAt: "desc" },
-          take: 5,
-        },
-      },
-    });
-
-    if (!contact) {
-      return NextResponse.json({ success: false, error: "Not found" }, { status: 404 });
-    }
-
-    return NextResponse.json({ success: true, data: contact });
-  } catch (error: unknown) {
-    console.error("[GET /api/contacts/[id]]", error);
-    return NextResponse.json(
-      { success: false, error: "Failed to fetch contact." },
-      { status: 500 },
-    );
+export const DELETE = api({ roles: MANAGERS }, async ({ session, params }) => {
+  const contact = await getContact(session.org.id, params.id);
+  if ((await prisma.order.count({ where: { contactId: contact.id } })) > 0) {
+    throw new ApiError(409, "This customer has orders, so their record has to stay for your books.");
   }
-}
-
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN", "AGENT"] });
-  if (!auth.ok) return auth.response;
-
-  try {
-    const { id: contactId } = await params;
-    const existing = await prisma.contact.findFirst({
-      where: { id: contactId, orgId: auth.org.id },
-      select: { id: true },
-    });
-
-    if (!existing) {
-      return NextResponse.json({ success: false, error: "Contact not found." }, { status: 404 });
-    }
-
-    const body = (await request.json()) as Record<string, unknown>;
-    const updateData: Prisma.ContactUpdateInput = {};
-
-    if (typeof body.name === "string") {
-      updateData.name = body.name.trim() || null;
-    }
-    if (typeof body.email === "string") {
-      updateData.email = body.email.trim().toLowerCase() || null;
-    }
-    if (typeof body.phone === "string") {
-      updateData.phone = body.phone.trim() || null;
-    }
-    if (typeof body.notes === "string") {
-      updateData.notes = body.notes.trim() || null;
-    }
-
-    const contact = await prisma.contact.update({
-      where: { id: existing.id },
-      data: updateData,
-    });
-
-    return NextResponse.json({ success: true, data: contact });
-  } catch (error: unknown) {
-    console.error("[PATCH /api/contacts/[id]]", error);
-    return NextResponse.json(
-      { success: false, error: "Failed to update contact." },
-      { status: 500 },
-    );
-  }
-}
-
-export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN"] });
-  if (!auth.ok) return auth.response;
-
-  try {
-    const { id: contactId } = await params;
-
-    const deleted = await prisma.contact.deleteMany({
-      where: { id: contactId, orgId: auth.org.id },
-    });
-
-    if (deleted.count === 0) {
-      return NextResponse.json({ success: false, error: "Contact not found." }, { status: 404 });
-    }
-
-    return NextResponse.json({ success: true });
-  } catch (error: unknown) {
-    console.error("[DELETE /api/contacts/[id]]", error);
-    return NextResponse.json(
-      { success: false, error: "Failed to delete contact." },
-      { status: 500 },
-    );
-  }
-}
+  await prisma.contact.delete({ where: { id: contact.id } });
+  await audit(session, "DELETE_CONTACT", "Contact", contact.id);
+});

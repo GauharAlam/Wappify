@@ -7,3 +7,6 @@ dist
 .env.*.local
 *.log
 /wappify-dashboard/tsconfig.tsbuildinfo
+
+# Local demo database and key (npm run demo)
+/.wappify

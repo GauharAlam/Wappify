@@ -1,93 +1,56 @@
 import type { Config } from "tailwindcss";
+import animate from "tailwindcss-animate";
+
+const token = (name: string) => `rgb(var(--${name}) / <alpha-value>)`;
 
 const config: Config = {
-  darkMode: ["class"],
-  content: [
-    "./pages/**/*.{ts,tsx}",
-    "./components/**/*.{ts,tsx}",
-    "./app/**/*.{ts,tsx}",
-    "./modules/**/*.{ts,tsx}",
-  ],
+  darkMode: "class",
+  content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}"],
   theme: {
-    container: {
-      center: true,
-      padding: "2rem",
-      screens: {
-        "2xl": "1400px",
-      },
-    },
     extend: {
       fontFamily: {
         sans: ["var(--font-sans)", "system-ui", "sans-serif"],
         display: ["var(--font-display)", "var(--font-sans)", "system-ui", "sans-serif"],
-        mono: ["var(--font-mono)", "monospace"],
+        mono: ["var(--font-mono)", "ui-monospace", "monospace"],
+      },
+      fontSize: {
+        "2xs": ["0.6875rem", "1rem"],
+        xs: ["0.75rem", "1.125rem"],
+        sm: ["0.875rem", "1.3125rem"],
       },
       colors: {
-        border: "hsl(var(--border))",
-        input: "hsl(var(--input))",
-        ring: "hsl(var(--ring))",
-        background: "hsl(var(--background))",
-        foreground: "hsl(var(--foreground))",
-        primary: {
-          DEFAULT: "hsl(var(--primary))",
-          foreground: "hsl(var(--primary-foreground))",
-        },
-        ai: {
-          DEFAULT: "hsl(var(--ai))",
-          foreground: "hsl(var(--ai-foreground))",
-        },
-        secondary: {
-          DEFAULT: "hsl(var(--secondary))",
-          foreground: "hsl(var(--secondary-foreground))",
-        },
-        destructive: {
-          DEFAULT: "hsl(var(--destructive))",
-          foreground: "hsl(var(--destructive-foreground))",
-        },
-        muted: {
-          DEFAULT: "hsl(var(--muted))",
-          foreground: "hsl(var(--muted-foreground))",
-        },
-        accent: {
-          DEFAULT: "hsl(var(--accent))",
-          foreground: "hsl(var(--accent-foreground))",
-        },
-        popover: {
-          DEFAULT: "hsl(var(--popover))",
-          foreground: "hsl(var(--popover-foreground))",
-        },
-        card: {
-          DEFAULT: "hsl(var(--card))",
-          foreground: "hsl(var(--card-foreground))",
-        },
+        canvas: token("canvas"),
+        surface: token("surface"),
+        sunken: token("sunken"),
+        ink: token("ink"),
+        soft: token("soft"),
+        faint: token("faint"),
+        line: { DEFAULT: token("line"), strong: token("line-strong") },
+        primary: { DEFAULT: token("primary"), hover: token("primary-hover"), on: token("on-primary") },
+        leaf: { DEFAULT: token("leaf"), ink: token("leaf-ink"), tint: token("leaf-tint") },
+        rani: { DEFAULT: token("rani"), solid: token("rani-solid"), on: token("on-rani"), ink: token("rani-ink"), tint: token("rani-tint") },
+        gold: { DEFAULT: token("gold"), ink: token("gold-ink"), tint: token("gold-tint") },
+        danger: { DEFAULT: token("danger"), on: token("on-danger"), ink: token("danger-ink"), tint: token("danger-tint") },
+        // Brand fields, the same in both themes.
+        marigold: "#FFB81F",
+        forest: { DEFAULT: "#0E2A1D", soft: "#A9C2B3" },
+        paper: "#FFFDF6",
       },
-      borderRadius: {
-        lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
+      boxShadow: {
+        card: "0 1px 2px rgb(var(--shadow) / 0.04)",
+        pop: "0 1px 2px rgb(var(--shadow) / 0.06), 0 12px 32px -8px rgb(var(--shadow) / 0.2)",
       },
       keyframes: {
-        "accordion-down": {
-          from: { height: "0" },
-          to: { height: "var(--radix-accordion-content-height)" },
-        },
-        "accordion-up": {
-          from: { height: "var(--radix-accordion-content-height)" },
-          to: { height: "0" },
-        },
-        "fade-in": {
-          from: { opacity: "0", transform: "translateY(4px)" },
-          to: { opacity: "1", transform: "translateY(0)" },
-        },
+        rise: { from: { opacity: "0", transform: "translateY(6px)" }, to: { opacity: "1", transform: "none" } },
+        // Paper feeding out of the printer, and the stamp landing on it.
+        print: { from: { gridTemplateRows: "0fr", opacity: "0" }, to: { gridTemplateRows: "1fr", opacity: "1" } },
+        stamp: { from: { opacity: "0", transform: "rotate(-12deg) scale(2.2)" }, to: { opacity: "0.9", transform: "rotate(-12deg) scale(1)" } },
+        blink: { "0%, 60%, 100%": { opacity: "0.25" }, "30%": { opacity: "1" } },
       },
-      animation: {
-        "accordion-down": "accordion-down 0.2s ease-out",
-        "accordion-up": "accordion-up 0.2s ease-out",
-        "fade-in": "fade-in 0.25s ease-out",
-      },
+      animation: { rise: "rise 0.25s ease-out both", blink: "blink 1.2s infinite", print: "print 0.45s steps(6) both", stamp: "stamp 0.22s cubic-bezier(0.2, 0, 0.2, 1) both" },
     },
   },
-  plugins: [require("tailwindcss-animate")],
+  plugins: [animate],
 };
 
 export default config;

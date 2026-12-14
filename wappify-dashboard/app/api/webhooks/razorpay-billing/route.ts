@@ -1,150 +1,53 @@
-import crypto from "crypto";
-import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
-import type { SubscriptionStatus } from "@prisma/client";
+import crypto from "node:crypto";
+import { NextResponse } from "next/server";
+import { prisma, type SubscriptionStatus } from "@wappify/db";
+import { safeEqual } from "@wappify/core/server";
 
-export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
-
-function verifySignature(rawBody: string, signature: string): boolean {
-  const secret = process.env.RAZORPAY_BILLING_WEBHOOK_SECRET;
-
-  if (!secret) {
-    if (process.env.NODE_ENV === "production") {
-      console.error("[BILLING WEBHOOK] RAZORPAY_BILLING_WEBHOOK_SECRET is missing in production.");
-      return false;
-    }
-    console.warn(
-      "[BILLING WEBHOOK] RAZORPAY_BILLING_WEBHOOK_SECRET not set — skipping signature check outside production.",
-    );
-    return true;
-  }
-
-  if (!signature) {
-    console.warn("[BILLING WEBHOOK] Missing X-Razorpay-Signature header.");
-    return false;
-  }
-
-  const expected = crypto
-    .createHmac("sha256", secret)
-    .update(rawBody)
-    .digest("hex");
-
-  const expectedBuf = Buffer.from(expected, "utf8");
-  const receivedBuf = Buffer.from(signature, "utf8");
-
-  return (
-    expectedBuf.length === receivedBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, receivedBuf)
-  );
-}
-
-const STATUS_MAP: Record<string, SubscriptionStatus> = {
+const STATUSES: Record<string, SubscriptionStatus> = {
   created: "CREATED",
   authenticated: "AUTHENTICATED",
   active: "ACTIVE",
   pending: "PENDING",
   halted: "HALTED",
   cancelled: "CANCELLED",
+  completed: "EXPIRED",
   expired: "EXPIRED",
   paused: "PAUSED",
 };
 
-export async function POST(req: NextRequest) {
-  const rawBody = await req.text();
-  const signature = req.headers.get("x-razorpay-signature") || "";
+interface SubscriptionEvent {
+  payload?: {
+    subscription?: { entity?: { id?: string; status?: string; current_start?: number | null; current_end?: number | null } };
+  };
+}
 
-  if (!verifySignature(rawBody, signature)) {
-    return NextResponse.json(
-      { success: false, message: "Invalid signature" },
-      { status: 400 },
-    );
+/** Razorpay tells us what happened to a store's card subscription. */
+export async function POST(request: Request) {
+  const secret = process.env.RAZORPAY_BILLING_WEBHOOK_SECRET;
+  const raw = await request.text();
+  const expected = secret ? crypto.createHmac("sha256", secret).update(raw).digest("hex") : null;
+  if (!expected || !safeEqual(request.headers.get("x-razorpay-signature") ?? "", expected)) {
+    if (!secret) console.error("[billing] RAZORPAY_BILLING_WEBHOOK_SECRET is not set; refusing webhooks.");
+    return NextResponse.json({ error: "Invalid signature." }, { status: 400 });
   }
 
-  interface RazorpaySubscriptionWebhookEvent {
-    event?: string;
-    payload?: {
-      subscription?: {
-        entity?: {
-          id?: string;
-          status?: string;
-          current_start?: number | null;
-          current_end?: number | null;
-        };
-      };
-    };
-  }
+  const entity = (JSON.parse(raw) as SubscriptionEvent).payload?.subscription?.entity;
+  const status = STATUSES[entity?.status ?? ""];
+  const current = entity?.id ? await prisma.subscription.findUnique({ where: { razorpaySubscriptionId: entity.id } }) : null;
+  if (!entity || !status || !current) return NextResponse.json({ data: "ignored" });
 
-  let event: RazorpaySubscriptionWebhookEvent;
-  try {
-    event = JSON.parse(rawBody) as RazorpaySubscriptionWebhookEvent;
-  } catch {
-    return NextResponse.json(
-      { success: false, message: "Invalid JSON" },
-      { status: 400 },
-    );
-  }
-
-  const eventType: string = event?.event || "";
-
-  try {
-    const subscriptionEntity = event?.payload?.subscription?.entity;
-
-    if (!subscriptionEntity) {
-      return NextResponse.json({ success: true, message: "Ignored non-subscription event" });
-    }
-
-    const razorpaySubId: string = subscriptionEntity.id || "";
-    const razorpayStatus: string = subscriptionEntity.status || "";
-    const currentStart: number | null = subscriptionEntity.current_start ?? null;
-    const currentEnd: number | null = subscriptionEntity.current_end ?? null;
-
-    const mappedStatus = STATUS_MAP[razorpayStatus];
-    if (!mappedStatus) {
-      console.warn(`[BILLING WEBHOOK] Unknown status "${razorpayStatus}" — ignoring`);
-      return NextResponse.json({ success: true, message: "Unknown status ignored" });
-    }
-
-    const existingSub = await prisma.subscription.findUnique({
-      where: { razorpaySubscriptionId: razorpaySubId },
-    });
-
-    if (!existingSub) {
-      console.warn(`[BILLING WEBHOOK] No subscription found for Razorpay ID: ${razorpaySubId}`);
-      return NextResponse.json({ success: true, message: "Subscription not tracked" });
-    }
-
-    const updateData: {
-      status: SubscriptionStatus;
-      currentPeriodStart?: Date;
-      currentPeriodEnd?: Date;
-      cancelledAt?: Date;
-    } = {
-      status: mappedStatus,
-    };
-
-    if (currentStart) {
-      updateData.currentPeriodStart = new Date(currentStart * 1000);
-    }
-    if (currentEnd) {
-      updateData.currentPeriodEnd = new Date(currentEnd * 1000);
-    }
-    if (eventType === "subscription.cancelled") {
-      updateData.cancelledAt = new Date();
-    }
-
-    await prisma.subscription.update({
-      where: { id: existingSub.id },
-      data: updateData,
-    });
-
-    console.log(`[BILLING WEBHOOK] Subscription ${existingSub.id} updated to ${mappedStatus} (${eventType})`);
-    return NextResponse.json({ success: true, message: "Webhook processed" });
-  } catch (error: unknown) {
-    console.error("[BILLING WEBHOOK] Error processing event:", error);
-    return NextResponse.json(
-      { success: false, message: "Failed to process webhook" },
-      { status: 500 },
-    );
-  }
+  const paid = status === "ACTIVE" || status === "AUTHENTICATED";
+  // Razorpay keeps reporting a cancelled subscription as active until its last month runs out.
+  const stillCancelled = current.status === "CANCELLED" && paid;
+  await prisma.subscription.update({
+    where: { id: current.id },
+    data: {
+      ...(stillCancelled ? {} : { status }),
+      ...(paid && current.requestedTier ? { planTier: current.requestedTier, requestedTier: null } : {}),
+      ...(entity.current_start ? { currentPeriodStart: new Date(entity.current_start * 1000) } : {}),
+      ...(entity.current_end ? { currentPeriodEnd: new Date(entity.current_end * 1000) } : {}),
+      ...(status === "CANCELLED" && !current.cancelledAt ? { cancelledAt: new Date() } : {}),
+    },
+  });
+  return NextResponse.json({ data: "ok" });
 }

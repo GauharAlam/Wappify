@@ -1,0 +1,26 @@
+{
+  "name": "@wappify/db",
+  "version": "1.0.0",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "prisma generate",
+    "deploy": "prisma migrate deploy",
+    "baseline": "prisma migrate resolve --applied 20260101000000_baseline",
+    "migrate": "prisma migrate dev",
+    "seed": "tsx src/seed.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.22.0",
+    "prisma": "^5.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.24",
+    "tsx": "^4.7.1",
+    "typescript": "^5.3.3"
+  }
+}

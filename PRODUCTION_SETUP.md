@@ -1,89 +1,99 @@
-# Wappify - Production Setup & Architecture Guide
+# Going live
 
-Welcome! Since this project was built via "vibe coding," it has a very functional but slightly fragile foundation. This guide explains **how Wappify works under the hood** and provides the **step-by-step instructions to deploy it** securely and reliably in a production environment.
+Wappify runs as two apps and one Postgres database. The backend must run all the time, because it works through a queue. The dashboard can run anywhere Next.js does.
 
----
+These steps use Render for the backend, Vercel for the dashboard and Supabase for the database.
 
-## 🏗️ How Wappify Actually Works (Under the Hood)
+## 1. Accounts
 
-Wappify uses a **Multi-Tenant, Single-Phone-Number Architecture**. 
+| Service | Used for | Needed |
+|---|---|---|
+| Postgres (Supabase or any other) | Everything, including the message queue and photos | Yes |
+| Twilio | WhatsApp. See [WhatsApp setup](docs/twilio-whatsapp-setup.md) | Yes |
+| Google AI Studio | The assistant | Yes |
+| Clerk | Signing in. Use a production instance, not a development one | Yes |
+| Razorpay | Charging stores for their plan by card. Without it, they pay by UPI | No |
 
-### 1. The Core Flow
-Instead of every merchant having to verify their own WhatsApp Business API, **Wappify owns one global WhatsApp Business Number**. Customers from all merchants message this single number.
+Redis is no longer used. You can shut it down.
 
-### 2. Store-Code Routing (The Magic)
-When a customer clicks a merchant's custom link (e.g., `https://wa.me/919876543210?text=STORE-STYLE123`), their very first message to Wappify contains the code `STORE-STYLE123`.
-- The webhook receiver (`whatsappWebhook.controller.ts`) gets the message and saves it to a PostgreSQL queue table (`WebhookEvent`).
-- The async queue processor (`queueProcessor.service.ts`) picks it up, sees `STORE-STYLE123`, and matches it to a Merchant ID in the database.
-- It then saves this `customer_number -> merchant_id` mapping so all future messages from this customer automatically route to the correct merchant's AI context.
+## 2. Secrets you create
 
-### 3. Decoupled AI Processing
-Twilio requires prompt webhook acknowledgments, but AI processing (Gemini) can take longer.
-To prevent timeouts, the webhook route validates and saves the signed Twilio event to the database, then responds with `200 OK` immediately. A background worker polls the database, processes the AI logic, and dispatches Twilio WhatsApp API requests.
+Make each of these with `openssl rand -hex 32`, and use the same value in both apps:
 
----
+- `BACKEND_INTERNAL_API_TOKEN` lets the dashboard talk to the backend.
+- `CREDENTIALS_ENCRYPTION_KEY` encrypts stores' Razorpay secrets. **Keep a copy somewhere safe.** If it's lost or changed, every store has to enter its Razorpay keys again. If you already had one set, keep using it.
 
-## ✅ Production Hardening Completed
+## 3. Database
 
-The following bottlenecks have already been addressed for production deployment:
-1. **Redis Caching:** The in-memory map in `queueProcessor.service.ts` has been replaced with **Redis** to support scaling with multiple worker instances.
-2. **Database Polling Race Conditions:** A `SELECT FOR UPDATE SKIP LOCKED` mechanism has been implemented on the Postgres queue so multiple background workers can safely poll without processing the same job twice.
+A new, empty database needs nothing from you: the backend creates the tables when it deploys.
 
----
+### Upgrading an existing database
 
-## 🚀 Production Deployment Checklist
+Earlier versions never recorded how the tables were first made, so that has to be noted once. Take a backup first, then run this with `DATABASE_URL` and `DIRECT_URL` set (or filled in `wappify-backend/.env`):
 
-### 1. Platform Requirements
-- **Frontend (Dashboard):** Deploy on **Vercel** for optimal Next.js performance.
-- **Backend (Worker/Engine):** Deploy on **Render** (Background Worker or Web Service) or an AWS EC2 instance. The backend needs to run continuously to poll the async queue.
-- **Database:** Supabase (PostgreSQL) or Aiven.
-- **Caching/Queue:** Upstash (Serverless Redis) for tracking sessions and rate limits.
-
-### 2. Required API Keys (.env)
-
-#### Backend `.env`
-```env
-PORT=8080
-DATABASE_URL="postgresql://user:password@cloud-db.com/db?pgbouncer=true"
-DIRECT_URL="postgresql://user:password@cloud-db.com/db"
-TWILIO_ACCOUNT_SID="ACxxxxxx..."
-TWILIO_AUTH_TOKEN="your_twilio_auth_token"
-TWILIO_WHATSAPP_NUMBER="14155238886" # Public-facing Twilio sender
-TWILIO_WEBHOOK_URL="https://your-backend-api.com/api/webhooks/whatsapp"
-BACKEND_INTERNAL_API_TOKEN="a_long_random_shared_secret"
-GEMINI_API_KEY="AIzaSy..."
-DASHBOARD_URL="https://your-dashboard-domain.com"
+```bash
+npm run db:baseline
+npm run db:deploy
 ```
 
-#### Dashboard `.env`
-```env
-DATABASE_URL="postgresql://user:password@cloud-db.com/db"
-DIRECT_URL="postgresql://user:password@cloud-db.com/db"
-NEXTAUTH_URL="https://your-dashboard-domain.com"
-NEXTAUTH_SECRET="a_very_long_random_string"
-BACKEND_API_URL="https://your-backend-api.com"
-BACKEND_INTERNAL_API_TOKEN="the_same_long_random_shared_secret"
+`db:baseline` only writes a note in the migrations table. `db:deploy` then adds the new tables and columns and fills them in from your existing chats and orders. Do this in a quiet hour, and deploy both apps straight after: the old version doesn't know the new tables.
+
+## 4. Backend on Render
+
+Create a Blueprint from this repository; `render.yaml` has the commands. Fill in the variables it asks for, which [`.env.example`](wappify-backend/.env.example) explains. The backend won't start if one it needs is missing, and the log says which.
+
+Check it before sending it any traffic:
+
+```bash
+curl https://<backend-domain>/health/ready
+# {"status":"ready"}
 ```
 
-### 3. Setting Up Twilio WhatsApp
-1. Create or configure a Twilio WhatsApp sender (use the sandbox for development).
-2. Set **When a message comes in** to `https://your-backend-api.com/api/webhooks/whatsapp` with `POST`.
-3. Set `TWILIO_WEBHOOK_URL` to that exact URL. Wappify verifies Twilio's `X-Twilio-Signature` on every incoming webhook.
-4. Keep `BACKEND_INTERNAL_API_TOKEN` identical in the backend and dashboard, but never expose it to the browser.
-5. See [the detailed Twilio setup guide](docs/twilio-whatsapp-setup.md) for verification and broadcast requirements.
+`/health` should report `"whatsapp":"twilio"`.
 
-### 4. Setting up Razorpay Webhooks
-In Razorpay Developer Console, configure webhooks to hit:
-`https://your-backend-api.com/api/webhooks/razorpay` 
-with events like `order.paid`.
+## 5. Dashboard on Vercel
 
-### 5. Deployment Flow
-1. **Push Dashboard:** Connect your GitHub repo to Vercel, set root directory to `wappify-dashboard`.
-2. **Push Backend:** Connect repo to Render. Set root to `wappify-backend`. Build Command: `npm install && npm run build`. Start Command: `npm start`.
-3. **Run Prisma Migrations:** Execute `npx prisma db push` (or `migrate deploy`) on production DB.
+Import the repository and set **Root Directory** to `wappify-dashboard`. Leave **Include files outside the root directory** on, because the dashboard uses `packages/`. Add the variables from [`.env.example`](wappify-dashboard/.env.example).
 
----
+`NEXT_PUBLIC_APP_URL` is read while building. If your domain changes, redeploy.
 
-## 📈 Next Steps
+## 6. Make yourself the platform admin
 
-Review the AI-generated implementation plan for instructions on improving the codebase (adding Redis, improving the queue, API expansions) prior to the launch launch!
+Sign up on your own dashboard, then run this once on the database:
+
+```sql
+UPDATE "User" SET "role" = 'ADMIN' WHERE "email" = 'you@example.com';
+```
+
+Open `/admin`, and set the UPI ID that stores pay their plan to. Payments wait there until you find each one in your bank statement and approve it.
+
+## 7. Razorpay
+
+**Each store** connects its own account in Settings → Payments. The page shows the store's own webhook address, which looks like `https://<backend-domain>/api/webhooks/razorpay/<store-id>`, and the events to tick: `payment_link.paid`, `payment_link.cancelled` and `payment_link.expired`. Without a webhook secret, payments don't confirm themselves.
+
+> Stores that relied on the old shared address, `/api/webhooks/razorpay`, keep working while `RAZORPAY_WEBHOOK_SECRET` is set on the backend. Ask them to move to their own address, then remove it.
+
+**To charge stores by card**, create two monthly plans in your own Razorpay account and set `RAZORPAY_PLATFORM_KEY_ID`, `RAZORPAY_PLATFORM_KEY_SECRET`, `RAZORPAY_PLAN_STARTER` and `RAZORPAY_PLAN_PRO` on the dashboard. Then add a webhook to `https://<dashboard-domain>/api/webhooks/razorpay-billing` with all the `subscription.*` events, and put its secret in `RAZORPAY_BILLING_WEBHOOK_SECRET`.
+
+## 8. Before you invite anyone
+
+Do one real order from start to finish with a real phone:
+
+1. Open a store's WhatsApp link, ask for something and buy it.
+2. Pay by UPI, send the UTR, and confirm it under Orders.
+3. Do it again with Razorpay in live mode, for a small amount.
+4. Ask for a person, and check the alert arrives on the owner's phone.
+5. Reply STOP, then send a campaign and check that number was left out.
+
+## Keeping it healthy
+
+- Watch `/health/ready` with an uptime monitor.
+- Turn on database backups, and try restoring one.
+- A message that fails five times gets the status `FAILED` in `WebhookEvent`. Alert on those: each one is a customer who wasn't answered.
+
+  ```sql
+  SELECT "id", "attempts", "updatedAt" FROM "WebhookEvent" WHERE "status" = 'FAILED' ORDER BY "updatedAt" DESC;
+  ```
+
+- Photos are kept in the database. That's fine for thousands of products; move them to file storage if the `Image` table starts to dominate your backups.
+- You can run more than one backend. They share the queue safely, and each customer's messages stay in order. The campaign speed limit is per backend, so lower `CAMPAIGN_MESSAGES_PER_SECOND` to match.

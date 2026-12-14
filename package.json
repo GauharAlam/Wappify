@@ -1,0 +1,38 @@
+{
+  "name": "wappify",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "wappify-backend",
+    "wappify-dashboard"
+  ],
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "demo": "node scripts/demo.mjs",
+    "dev": "concurrently -n api,web -c green,yellow \"npm run dev -w wappify-backend\" \"npm run dev -w wappify-dashboard\"",
+    "build": "npm run build -w wappify-backend && npm run build -w wappify-dashboard",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint -w wappify-dashboard",
+    "test": "npm run test -w @wappify/core && npm run test -w wappify-dashboard && npm run test -w wappify-backend",
+    "db:generate": "npm run generate -w @wappify/db",
+    "db:deploy": "node scripts/with-env.mjs npm run deploy -w @wappify/db",
+    "db:seed": "node scripts/with-env.mjs npm run seed -w @wappify/db",
+    "db:baseline": "node scripts/with-env.mjs npm run baseline -w @wappify/db"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "optionalDependencies": {
+    "embedded-postgres": "18.3.0-beta.17"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "^8.5.23"
+    },
+    "tsup": {
+      "esbuild": "^0.28.1"
+    }
+  }
+}

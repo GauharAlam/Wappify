@@ -1,95 +1,25 @@
-import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
-import { requireApiContext } from "@/lib/auth-utils";
-import { normalisePhoneNumber } from "@/lib/whatsapp";
+import { prisma } from "@wappify/db";
+import { z } from "zod";
+import { api, ApiError } from "@/lib/api";
+import { getContact, listContacts } from "@/lib/queries/contacts";
+import { contactSchema, phoneSchema } from "@/lib/schemas";
 
-export async function GET(request: Request) {
-  const auth = await requireApiContext({ requireOrg: true });
-  if (!auth.ok) return auth.response;
+const view = z.enum(["all", "buyers", "leads", "lapsed", "opted-out"]).catch("all");
 
-  try {
-    const { searchParams } = new URL(request.url);
-    const search = searchParams.get("search")?.trim();
+export const GET = api({}, ({ session, query }) =>
+  listContacts(session.org.id, {
+    view: view.parse(query.get("view")),
+    search: query.get("search") || undefined,
+    tagId: query.get("tag") || undefined,
+    take: Number(query.get("take")) || undefined,
+  }),
+);
 
-    const contacts = await prisma.contact.findMany({
-      where: {
-        orgId: auth.org.id,
-        ...(search
-          ? {
-              OR: [
-                { name: { contains: search, mode: "insensitive" } },
-                { waId: { contains: search } },
-                { email: { contains: search, mode: "insensitive" } },
-                { phone: { contains: search } },
-              ],
-            }
-          : {}),
-      },
-      orderBy: { updatedAt: "desc" },
-      include: {
-        _count: {
-          select: { conversations: true, orders: true },
-        },
-      },
-    });
-
-    return NextResponse.json({ success: true, data: contacts });
-  } catch (error: unknown) {
-    console.error("[GET /api/contacts]", error);
-    return NextResponse.json(
-      { success: false, error: "Failed to fetch contacts." },
-      { status: 500 },
-    );
+export const POST = api({ body: contactSchema.extend({ phone: phoneSchema }) }, async ({ session, body: { phone, ...details } }) => {
+  const orgId = session.org.id;
+  if (await prisma.contact.findUnique({ where: { orgId_waId: { orgId, waId: phone } } })) {
+    throw new ApiError(409, "You already have a customer with this number.");
   }
-}
-
-export async function POST(request: Request) {
-  const auth = await requireApiContext({ roles: ["OWNER", "ADMIN", "AGENT"] });
-  if (!auth.ok) return auth.response;
-
-  try {
-    const body = (await request.json()) as Record<string, unknown>;
-    const { name, waId, email, phone, notes } = body;
-
-    if (typeof waId !== "string" || !waId.trim()) {
-      return NextResponse.json(
-        { success: false, error: "WhatsApp ID (phone number) is required." },
-        { status: 400 },
-      );
-    }
-
-    const cleanedWaId = normalisePhoneNumber(waId.trim());
-    if (cleanedWaId.length < 10 || cleanedWaId.length > 15) {
-      return NextResponse.json(
-        { success: false, error: "Enter a valid WhatsApp ID with country code (10–15 digits)." },
-        { status: 400 },
-      );
-    }
-
-    const contact = await prisma.contact.create({
-      data: {
-        orgId: auth.org.id,
-        waId: cleanedWaId,
-        name: typeof name === "string" && name.trim() ? name.trim() : null,
-        email: typeof email === "string" && email.trim() ? email.trim().toLowerCase() : null,
-        phone: typeof phone === "string" && phone.trim() ? phone.trim() : null,
-        notes: typeof notes === "string" && notes.trim() ? notes.trim() : null,
-      },
-    });
-
-    return NextResponse.json({ success: true, data: contact });
-  } catch (error: unknown) {
-    console.error("[POST /api/contacts]", error);
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      return NextResponse.json(
-        { success: false, error: "A contact with this WhatsApp ID already exists" },
-        { status: 409 },
-      );
-    }
-    return NextResponse.json(
-      { success: false, error: "Failed to create contact." },
-      { status: 500 },
-    );
-  }
-}
+  const contact = await prisma.contact.create({ data: { ...details, orgId, waId: phone } });
+  return getContact(orgId, contact.id);
+});
