@@ -7,6 +7,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 import { startPostgres } from "./local-postgres.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -63,8 +64,13 @@ async function stop(code = 0) {
 process.on("SIGINT", () => stop());
 process.on("SIGTERM", () => stop());
 
+// The only thing the demo takes from the backend's .env: it upgrades the built-in assistant to a real one.
+const backendEnv = path.join(root, "wappify-backend/.env");
+const saved = fs.existsSync(backendEnv) ? parseEnv(fs.readFileSync(backendEnv, "utf8")) : {};
+
 const env = {
   ...process.env,
+  OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY || saved.OPENROUTER_API_KEY || "",
   NODE_ENV: "development",
   DATABASE_URL: database.url,
   DIRECT_URL: database.url,
@@ -76,7 +82,7 @@ const env = {
   PLATFORM_WHATSAPP_NUMBER: "910000000000",
   WAPPIFY_DEMO: withClerk ? "" : "1",
   // Blank on purpose: these win over any .env file, so a demo can never message a real customer or
-  // take a real payment. A GEMINI_API_KEY is left alone, and upgrades the built-in assistant.
+  // take a real payment.
   TWILIO_ACCOUNT_SID: "",
   TWILIO_AUTH_TOKEN: "",
   TWILIO_WHATSAPP_NUMBER: "",

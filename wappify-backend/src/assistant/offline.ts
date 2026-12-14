@@ -31,8 +31,8 @@ async function fromInstructions(orgId: string, lower: string): Promise<string | 
 }
 
 /**
- * Keyword-driven stand-in used when GEMINI_API_KEY is missing outside production. It calls the
- * same tools as Gemini, so carts, stock and orders behave the same; only the phrasing is canned.
+ * Keyword-driven stand-in used when OPENROUTER_API_KEY is missing outside production. It calls the
+ * same tools as the real one, so carts, stock and orders behave the same; only the phrasing is canned.
  */
 export async function offlineReply(thread: Thread, text: string): Promise<string> {
   const lower = text.toLowerCase();

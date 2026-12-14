@@ -10,11 +10,18 @@ These steps use Render for the backend, Vercel for the dashboard and Supabase fo
 |---|---|---|
 | Postgres (Supabase or any other) | Everything, including the message queue and photos | Yes |
 | Twilio | WhatsApp. See [WhatsApp setup](docs/twilio-whatsapp-setup.md) | Yes |
-| Google AI Studio | The assistant | Yes |
+| OpenRouter | The assistant. See the limits below | Yes |
 | Clerk | Signing in. Use a production instance, not a development one | Yes |
 | Razorpay | Charging stores for their plan by card. Without it, they pay by UPI | No |
 
 Redis is no longer used. You can shut it down.
+
+**OpenRouter's free models** are the default, and have limits worth knowing before real customers arrive:
+
+- The whole platform shares one daily allowance, currently 50 requests, or 1,000 once the account has bought $10 of credits. One customer message usually takes two or three requests. When the allowance runs out, the assistant hands chats to a person until the next day.
+- Free models may keep and train on what they're sent, which includes customers' messages. If your OpenRouter privacy settings don't allow that, free models may refuse to answer.
+
+To avoid both, add credits and set `OPENROUTER_MODELS` to a paid model that supports tools.
 
 ## 2. Secrets you create
 

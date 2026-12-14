@@ -40,7 +40,7 @@ services:
         sync: false
       - key: TWILIO_ALERT_TEMPLATE_SID
         sync: false
-      - key: GEMINI_API_KEY
+      - key: OPENROUTER_API_KEY
         sync: false
       - key: RAZORPAY_WEBHOOK_SECRET
         sync: false

@@ -12,7 +12,6 @@
     "test": "node ../scripts/with-test-db.mjs tsx --test --test-concurrency=1 test/*.test.ts"
   },
   "dependencies": {
-    "@google/genai": "^3.9.0",
     "@prisma/client": "^5.22.0",
     "@wappify/core": "*",
     "@wappify/db": "*",

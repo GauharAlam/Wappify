@@ -20,8 +20,15 @@ export const config = {
     /** Approved template for store alerts: {{1}} customer, {{2}} what happened, {{3}} link. */
     alertTemplateSid: env.TWILIO_ALERT_TEMPLATE_SID || "",
   },
-  geminiApiKey: env.GEMINI_API_KEY || "",
-  geminiModel: env.GEMINI_MODEL || "gemini-2.5-flash",
+  openRouterApiKey: env.OPENROUTER_API_KEY || "",
+  /** Tried in order. They must support tools, or the assistant can't look up products or take orders. */
+  assistantModels: (
+    env.OPENROUTER_MODELS ||
+    "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-26b-a4b-it:free"
+  )
+    .split(",")
+    .map((model) => model.trim())
+    .filter(Boolean),
   /** Legacy single-tenant secret. New stores use their own, see /api/webhooks/razorpay/:orgId. */
   razorpayWebhookSecret: env.RAZORPAY_WEBHOOK_SECRET || "",
   worker: {
@@ -33,9 +40,9 @@ export const config = {
   },
 };
 
-/** Without Twilio or Gemini keys, development falls back to local stand-ins. Production never does. */
+/** Without Twilio or OpenRouter keys, development falls back to local stand-ins. Production never does. */
 export const useSimulator = !isProduction && !twilioReady;
-export const useOfflineAssistant = !isProduction && !config.geminiApiKey;
+export const useOfflineAssistant = !isProduction && !config.openRouterApiKey;
 
 export function assertConfig(): void {
   const required: Record<string, string | undefined> = {
@@ -48,7 +55,7 @@ export function assertConfig(): void {
       TWILIO_AUTH_TOKEN: config.twilio.authToken,
       TWILIO_WHATSAPP_NUMBER: config.twilio.number,
       TWILIO_WEBHOOK_URL: config.twilio.webhookUrl,
-      GEMINI_API_KEY: config.geminiApiKey,
+      OPENROUTER_API_KEY: config.openRouterApiKey,
       DASHBOARD_URL: env.DASHBOARD_URL,
       CREDENTIALS_ENCRYPTION_KEY: env.CREDENTIALS_ENCRYPTION_KEY,
     });
