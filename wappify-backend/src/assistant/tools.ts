@@ -1,4 +1,3 @@
-import { Type, type FunctionDeclaration } from "@google/genai";
 import { prisma, type Prisma } from "@wappify/db";
 import { shortOrderId } from "@wappify/core";
 import { z } from "zod";
@@ -7,52 +6,54 @@ import { checkout } from "../checkout";
 import { errorMessage, log } from "../log";
 import { escalate, type Thread } from "../messaging";
 
-const productId = { type: Type.STRING, description: "The exact id returned by search_catalog." };
-const quantity = { type: Type.NUMBER, description: "How many. Defaults to 1." };
+const productId = { type: "string", description: "The exact id returned by search_catalog." };
+const quantity = { type: "number", description: "How many. Defaults to 1." };
 
-export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
+const declarations = [
   {
     name: "search_catalog",
     description: "Search the store's products by keyword. An empty query lists what's available.",
-    parameters: { type: Type.OBJECT, properties: { query: { type: Type.STRING } } },
+    parameters: { type: "object", properties: { query: { type: "string" } } },
   },
   {
     name: "add_to_cart",
     description: "Add a product to the customer's cart.",
-    parameters: { type: Type.OBJECT, properties: { productId, quantity }, required: ["productId"] },
+    parameters: { type: "object", properties: { productId, quantity }, required: ["productId"] },
   },
   {
     name: "view_cart",
     description: "Show what's in the customer's cart and the total.",
-    parameters: { type: Type.OBJECT, properties: {} },
+    parameters: { type: "object", properties: {} },
   },
   {
     name: "remove_from_cart",
     description: "Remove a product from the cart, or reduce its quantity.",
-    parameters: { type: Type.OBJECT, properties: { productId, quantity }, required: ["productId"] },
+    parameters: { type: "object", properties: { productId, quantity }, required: ["productId"] },
   },
   {
     name: "checkout",
     description:
       "Create the order and a payment link from the cart. Pass productId only to buy one product directly with an empty cart.",
-    parameters: { type: Type.OBJECT, properties: { productId, quantity } },
+    parameters: { type: "object", properties: { productId, quantity } },
   },
   {
     name: "check_order_status",
     description: "Look up this customer's recent orders.",
-    parameters: { type: Type.OBJECT, properties: {} },
+    parameters: { type: "object", properties: {} },
   },
   {
     name: "escalate_to_human",
     description:
       "Hand the chat to a person. Use it when the customer asks for one, disputes a payment, wants a refund, or is upset.",
     parameters: {
-      type: Type.OBJECT,
-      properties: { reason: { type: Type.STRING, description: "One short line for the team." } },
+      type: "object",
+      properties: { reason: { type: "string", description: "One short line for the team." } },
       required: ["reason"],
     },
   },
 ];
+
+export const TOOLS = declarations.map((declaration) => ({ type: "function" as const, function: declaration }));
 
 const count = z.coerce.number().int().min(1).max(50);
 const lineArgs = z.object({ productId: z.string().min(1), quantity: count.default(1) });

@@ -8,7 +8,7 @@ flowchart LR
     api[Web server] --> queue[(Queue)]
     queue --> inbound[Inbound worker]
     inbound --> router[Router]
-    router --> assistant[Assistant, Gemini]
+    router --> assistant[Assistant, OpenRouter]
     router --> send[sendMessage]
     campaigns[Campaign worker] --> send
   end
@@ -28,7 +28,7 @@ Postgres is the only thing both apps depend on. It holds the data, the message q
 |---|---|---|
 | `packages/db` | Schema, migrations, demo data | The only Prisma schema |
 | `packages/core` | Decisions both apps make: plans and limits, order states, opening hours, rule matching, audiences, encryption | No web or framework code. `@wappify/core` is safe in a browser; `@wappify/core/server` isn't |
-| `wappify-backend` | Anything that talks to WhatsApp or Gemini | The only place that sends a WhatsApp message |
+| `wappify-backend` | Anything that talks to WhatsApp or the AI model | The only place that sends a WhatsApp message |
 | `wappify-dashboard` | Every screen, and the API behind them | Asks the backend to send, never sends itself |
 
 ## A message, start to finish

@@ -16,7 +16,7 @@ export function createApp(wake: { inbound(): void; campaigns(): void }) {
     res.json({
       status: "ok",
       whatsapp: useSimulator ? "simulator" : "twilio",
-      assistant: useOfflineAssistant ? "offline" : "gemini",
+      assistant: useOfflineAssistant ? "offline" : "openrouter",
     });
   });
   app.get("/health/ready", async (_req, res) => {

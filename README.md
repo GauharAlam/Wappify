@@ -21,7 +21,9 @@ Open <http://localhost:3000>, choose **Log in**, and pick who you want to be:
 | Arjun | Brand new, and goes through setting up a store |
 | Platform Admin | Runs Wappify itself, and approves stores' plan payments |
 
-Messages never leave your computer. The demo's assistant is a simple stand-in; start it with `GEMINI_API_KEY` set to talk to the real one. `npm run demo -- --fresh` starts over.
+Messages never leave your computer. The demo's assistant is a simple stand-in; put an `OPENROUTER_API_KEY` in `wappify-backend/.env` to talk to the real one. `npm run demo -- --fresh` starts over.
+
+The demo skips Clerk and asks who you want to be. To use your own Clerk login with the same local database, put your Clerk development keys (`pk_test_…` and `sk_test_…`) in `wappify-dashboard/.env` and run `npm run demo -- --clerk`. You'll set up your own store, and WhatsApp stays simulated.
 
 ## What's inside
 

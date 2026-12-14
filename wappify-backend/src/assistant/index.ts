@@ -1,9 +1,9 @@
 import { prisma } from "@wappify/db";
 import { formatINR, shortOrderId } from "@wappify/core";
-import { config, useOfflineAssistant } from "../config";
+import { useOfflineAssistant } from "../config";
 import { log } from "../log";
 import type { Thread } from "../messaging";
-import { gemini, geminiReply, noThinking } from "./gemini";
+import { complete, modelReply } from "./model";
 import { offlineReply } from "./offline";
 import { searchProducts } from "./tools";
 
@@ -28,9 +28,9 @@ export async function assistantReply(thread: Thread, text: string, currentMessag
   });
 
   try {
-    return await geminiReply(thread, text, recent.reverse());
+    return await modelReply(thread, text, recent.reverse());
   } catch (error) {
-    log.error("assistant", "Gemini failed", error);
+    log.error("assistant", "The model failed", error);
     return null;
   }
 }
@@ -63,24 +63,26 @@ export async function draftReply(thread: Thread, instruction?: string): Promise<
     .map((m) => `${m.direction === "INBOUND" ? "Customer" : m.origin === "AGENT" ? "Teammate" : "Assistant"}: ${m.content}`)
     .join("\n");
 
-  const response = await gemini().models.generateContent({
-    model: config.geminiModel,
-    contents: [
-      `Products:\n${products.map((p) => `- ${p.name}: ${formatINR(Number(p.price))}, ${p.stock} in stock`).join("\n") || "none"}`,
-      `Recent orders:\n${orders.map((o) => `- #${shortOrderId(o.id)}: ${o.status}, ${formatINR(Number(o.totalAmount))}`).join("\n") || "none"}`,
-      `Conversation:\n${transcript || "(no messages yet)"}`,
-      instruction ? `The teammate wants the reply to: ${instruction}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
-    config: {
-      ...noThinking,
-      systemInstruction: `Draft the next WhatsApp reply from a teammate at "${org.name}" to ${firstName ?? "the customer"}.
+  const { message } = await complete([
+    {
+      role: "system",
+      content: `Draft the next WhatsApp reply from a teammate at "${org.name}" to ${firstName ?? "the customer"}.
 Return only the message text. 1 to 4 short sentences, warm and specific, in the customer's language.
 Never invent prices, stock, discounts, links or delivery dates.${org.aiContext ? `\n\nFrom the store owner:\n${org.aiContext}` : ""}`,
     },
-  });
-  const draft = response.text?.trim();
+    {
+      role: "user",
+      content: [
+        `Products:\n${products.map((p) => `- ${p.name}: ${formatINR(Number(p.price))}, ${p.stock} in stock`).join("\n") || "none"}`,
+        `Recent orders:\n${orders.map((o) => `- #${shortOrderId(o.id)}: ${o.status}, ${formatINR(Number(o.totalAmount))}`).join("\n") || "none"}`,
+        `Conversation:\n${transcript || "(no messages yet)"}`,
+        instruction ? `The teammate wants the reply to: ${instruction}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    },
+  ]);
+  const draft = message.content?.trim();
   if (!draft) throw new Error("The assistant didn't return a draft. Try again.");
   return draft;
 }

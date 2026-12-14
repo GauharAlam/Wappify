@@ -1,11 +1,13 @@
 // npm run demo            Runs the whole product locally: no accounts, keys or database needed.
 // npm run demo -- --fresh Starts over with a newly seeded store.
+// npm run demo -- --clerk Signs in with your own Clerk keys instead of picking a demo person.
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 import { startPostgres } from "./local-postgres.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,6 +24,23 @@ async function freePort(preferred) {
   let port = preferred;
   while (!(await isFree(port))) port++;
   return port;
+}
+
+const withClerk = process.argv.includes("--clerk");
+if (withClerk) {
+  for (const name of [".env.local", ".env"]) {
+    const file = path.join(root, "wappify-dashboard", name);
+    if (fs.existsSync(file)) process.loadEnvFile(file);
+  }
+  const { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: publishable = "", CLERK_SECRET_KEY: secret = "" } = process.env;
+  if (!publishable || !secret) {
+    console.error("Add NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY to wappify-dashboard/.env first.\nBoth are under API keys in your Clerk dashboard.");
+    process.exit(1);
+  }
+  if (!publishable.startsWith("pk_test_") || !secret.startsWith("sk_test_")) {
+    console.error("Use your Clerk development keys, which start with pk_test_ and sk_test_. Live keys only work on your own domain.");
+    process.exit(1);
+  }
 }
 
 if (process.argv.includes("--fresh")) fs.rmSync(path.join(home, "db"), { recursive: true, force: true });
@@ -45,8 +64,13 @@ async function stop(code = 0) {
 process.on("SIGINT", () => stop());
 process.on("SIGTERM", () => stop());
 
+// The only thing the demo takes from the backend's .env: it upgrades the built-in assistant to a real one.
+const backendEnv = path.join(root, "wappify-backend/.env");
+const saved = fs.existsSync(backendEnv) ? parseEnv(fs.readFileSync(backendEnv, "utf8")) : {};
+
 const env = {
   ...process.env,
+  OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY || saved.OPENROUTER_API_KEY || "",
   NODE_ENV: "development",
   DATABASE_URL: database.url,
   DIRECT_URL: database.url,
@@ -56,9 +80,9 @@ const env = {
   DASHBOARD_URL: `http://localhost:${webPort}`,
   NEXT_PUBLIC_APP_URL: `http://localhost:${webPort}`,
   PLATFORM_WHATSAPP_NUMBER: "910000000000",
-  WAPPIFY_DEMO: "1",
+  WAPPIFY_DEMO: withClerk ? "" : "1",
   // Blank on purpose: these win over any .env file, so a demo can never message a real customer or
-  // take a real payment. A GEMINI_API_KEY is left alone, and upgrades the built-in assistant.
+  // take a real payment.
   TWILIO_ACCOUNT_SID: "",
   TWILIO_AUTH_TOKEN: "",
   TWILIO_WHATSAPP_NUMBER: "",
@@ -87,4 +111,4 @@ function run(name, command, args, extra = {}) {
 run("wappify-backend", bin("tsx"), ["watch", "src/server.ts"], { PORT: String(apiPort) });
 run("wappify-dashboard", bin("next"), ["dev", "--turbopack", "-p", String(webPort)]);
 
-console.log(`\n  Wappify is starting at http://localhost:${webPort}\n  Sign in as Kavya to see the demo store. Press Ctrl+C to stop.\n`);
+console.log(`\n  Wappify is starting at http://localhost:${webPort}\n  ${withClerk ? "Log in with Clerk to set up your own store." : "Sign in as Kavya to see the demo store."} Press Ctrl+C to stop.\n`);

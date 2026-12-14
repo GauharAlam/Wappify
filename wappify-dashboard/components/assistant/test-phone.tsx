@@ -140,7 +140,7 @@ export function TestPhone({ samples, offline, className }: { samples: string[]; 
       </Phone>
       {offline && (
         <p className="mt-3 text-xs text-soft">
-          This demo is running without Gemini, so answers are basic. Start it with <code className="font-mono">GEMINI_API_KEY</code> set to talk to the real assistant.
+          This demo is running without an AI model, so answers are basic. Add <code className="font-mono">OPENROUTER_API_KEY</code> to wappify-backend/.env and restart to talk to the real assistant.
         </p>
       )}
     </div>

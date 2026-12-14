@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { prisma, type Organization, type OrgMember, type OrgRole, type User } from "@wappify/db";
+import { hasClerkKeys } from "./clerk";
 import { DEMO_COOKIE, isDemo, ORG_COOKIE } from "./demo";
 
 type Membership = OrgMember & { org: Organization };
@@ -43,6 +44,7 @@ async function demoUser(): Promise<UserWithMemberships | null> {
 }
 
 async function clerkUser(): Promise<UserWithMemberships | null> {
+  if (!hasClerkKeys) return null;
   const { userId } = await auth();
   if (!userId) return null;
 
@@ -62,16 +64,18 @@ async function clerkUser(): Promise<UserWithMemberships | null> {
       if (winner) return winner;
       throw error;
     }));
+  if (!user) return null;
   return user.memberships.length > 0 ? user : acceptInvites(user);
 }
 
+/** Signed in to Clerk, but we can't tell who they are yet. The login page asks them to verify. */
+export const isUnverified = async (): Promise<boolean> => !isDemo && hasClerkKeys && Boolean((await auth()).userId) && !(await getSession());
+
 /** Creates our user, or links an existing one. Only a verified email may claim an account. */
-async function firstSignIn(clerkId: string): Promise<UserWithMemberships> {
+async function firstSignIn(clerkId: string): Promise<UserWithMemberships | null> {
   const profile = await currentUser();
   const primary = profile?.primaryEmailAddress;
-  if (!profile || !primary || primary.verification?.status !== "verified") {
-    throw new Error("Please verify your email address, then sign in again.");
-  }
+  if (!profile || !primary || primary.verification?.status !== "verified") return null;
   const email = primary.emailAddress.toLowerCase();
   const details = { name: profile.fullName || email.split("@")[0], image: profile.imageUrl };
   const account = { type: "oauth", provider: "clerk", providerAccountId: clerkId };

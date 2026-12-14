@@ -14,7 +14,7 @@ const app = createApp({ inbound: inbound.wake, campaigns: campaigns.wake });
 const server = app.listen(config.port, () => {
   log.info("server", `Listening on :${config.port}`, {
     whatsapp: useSimulator ? "simulator" : "twilio",
-    assistant: useOfflineAssistant ? "offline" : config.geminiModel,
+    assistant: useOfflineAssistant ? "offline" : config.assistantModels[0],
   });
 });
 

@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { after, before, beforeEach, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import twilio from "twilio";
 import { prisma, type Organization } from "@wappify/db";
 import { advanceOrder, settleOrder, startNumberCheck } from "@wappify/core/server";
 import { splitBody } from "../src/channels/twilio";
-import { toHistory } from "../src/assistant/gemini";
+import { modelReply, toHistory } from "../src/assistant/model";
 import { createApp } from "../src/http/app";
 import { applyStatus, sendMessage } from "../src/messaging";
 import { startCampaignWorker } from "../src/workers/campaigns";
@@ -78,6 +78,7 @@ after(async () => {
 
 beforeEach(async () => {
   // Two stores always exist, so routing can't lean on the single-store shortcut.
+  await prisma.cart.deleteMany();
   await prisma.organization.deleteMany({ where: { orders: { none: {} } } });
   org = await createOrg();
   await createOrg();
@@ -216,7 +217,49 @@ describe("people and the assistant", () => {
   it("feeds the model alternating turns that start with the customer", () => {
     const turn = (direction: "INBOUND" | "OUTBOUND", content: string) => ({ direction, content });
     const history = toHistory([turn("OUTBOUND", "promo"), turn("INBOUND", "a"), turn("INBOUND", "b"), turn("OUTBOUND", "c")]);
-    assert.deepEqual(history.map((h) => [h.role, h.parts!.length]), [["user", 2], ["model", 1]]);
+    assert.deepEqual(history, [{ role: "user", content: "a\nb" }, { role: "assistant", content: "c" }]);
+  });
+
+  describe("with a model", () => {
+    const realFetch = globalThis.fetch;
+    afterEach(() => void (globalThis.fetch = realFetch));
+
+    /** Answers each request to the model in turn, and records what was sent. */
+    const answerWith = (...answers: object[]) => {
+      const sent: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+      globalThis.fetch = async (_url, init) => {
+        sent.push(JSON.parse(String(init?.body)));
+        return Response.json(answers[sent.length - 1]);
+      };
+      return sent;
+    };
+    const says = (message: object) => ({ choices: [{ message: { role: "assistant", content: null, ...message } }], usage: { total_tokens: 10 } });
+    const calls = (id: string, name: string, args: string) => ({ id, type: "function", function: { name, arguments: args } });
+    const newThread = async () => {
+      const contact = await prisma.contact.create({ data: { orgId: org.id, waId: `9190000${++sequence}`, lastInboundAt: new Date() } });
+      return { contact, conversation: await prisma.conversation.create({ data: { orgId: org.id, contactId: contact.id } }) };
+    };
+
+    it("runs the tools it asks for in order and returns its reply", async () => {
+      const kurta = await addProduct("Indigo kurta", 1299, 5);
+      const sent = answerWith(
+        says({ tool_calls: [calls("1", "add_to_cart", JSON.stringify({ productId: kurta.id, quantity: 2 })), calls("2", "view_cart", "")] }),
+        says({ content: " Added. Total ₹2,598. " }),
+      );
+      assert.equal(await modelReply(await newThread(), "two kurtas", []), "Added. Total ₹2,598.");
+      const results = sent[1].messages.filter((m) => m.role === "tool").map((m) => JSON.parse(m.content).total);
+      assert.deepEqual(results, [2598, 2598]);
+      assert.equal((await prisma.organization.findUniqueOrThrow({ where: { id: org.id } })).aiTokensUsed, 20);
+    });
+
+    it("survives broken tool arguments, and fails when the model reports an error", async () => {
+      const sent = answerWith(says({ tool_calls: [calls("1", "add_to_cart", "{oops")] }), says({ content: "Which one?" }));
+      assert.equal(await modelReply(await newThread(), "add it", []), "Which one?");
+      assert.equal(JSON.parse(sent[1].messages.at(-1)!.content).ok, false);
+
+      answerWith({ error: { message: "Rate limit exceeded: free-models-per-day" } });
+      await assert.rejects(modelReply(await newThread(), "hi", []), /free-models-per-day/);
+    });
   });
 });
 

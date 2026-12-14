@@ -20,7 +20,7 @@ export default async function AssistantLayout({ children }: { children: React.Re
   ].filter((sample) => sample !== null);
 
   return (
-    <AssistantFrame samples={samples} offline={isDemo && !process.env.GEMINI_API_KEY}>
+    <AssistantFrame samples={samples} offline={isDemo && !process.env.OPENROUTER_API_KEY}>
       {children}
     </AssistantFrame>
   );
